@@ -405,6 +405,7 @@ class IncidentBl:
         with_alerts: bool = False,
         is_predicted: bool = None,
         cel: str = None,
+        filters: Optional[dict] = None,
         allowed_incident_ids: Optional[List[str]] = None,
     ):
         incidents, total_count = get_last_incidents_by_cel(
@@ -419,6 +420,7 @@ class IncidentBl:
             with_alerts=with_alerts,
             is_predicted=is_predicted,
             cel=cel,
+            filters=filters,
             allowed_incident_ids=allowed_incident_ids,
         )
         incidents_dto = []
