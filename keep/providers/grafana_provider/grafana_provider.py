@@ -13,6 +13,7 @@ import urllib.parse
 
 import pydantic
 import requests
+from dateutil import parser as dateutil_parser
 from packaging.version import Version
 
 from keep.api.models.alert import AlertDto, AlertSeverity, AlertStatus
@@ -1189,6 +1190,29 @@ class GrafanaProvider(BaseTopologyProvider, ProviderHealthMixin):
         )
         return formatted_alerts
 
+    @staticmethod
+    def _get_alertmanager_status(alert: dict) -> AlertStatus:
+        if alert.get("status", {}).get("state") == "suppressed":
+            return AlertStatus.SUPPRESSED
+
+        ends_at = alert.get("endsAt")
+        if not ends_at or ends_at == "0001-01-01T00:00:00Z":
+            return AlertStatus.FIRING
+
+        try:
+            ends_at_dt = dateutil_parser.parse(ends_at)
+        except (ValueError, OverflowError):
+            return AlertStatus.FIRING
+
+        if ends_at_dt.tzinfo is None:
+            ends_at_dt = ends_at_dt.replace(tzinfo=datetime.timezone.utc)
+
+        # Alertmanager keeps refreshing endsAt into the future while an alert
+        # is still firing, so only a past endsAt means it actually resolved.
+        if ends_at_dt <= datetime.datetime.now(datetime.timezone.utc):
+            return AlertStatus.RESOLVED
+        return AlertStatus.FIRING
+
     def _get_alerts(self) -> list[AlertDto]:
         self.logger.info("Starting to fetch alerts from Grafana")
 
@@ -1478,14 +1502,9 @@ class GrafanaProvider(BaseTopologyProvider, ProviderHealthMixin):
                             alert_name = labels.get("alertname", f"Alert_{i}")
 
                             # Determine status
-                            alert_status = AlertStatus.FIRING
-                            if alert.get("status", {}).get("state") == "suppressed":
-                                alert_status = AlertStatus.SUPPRESSED
-                            elif (
-                                alert.get("endsAt")
-                                and alert.get("endsAt") != "0001-01-01T00:00:00Z"
-                            ):
-                                alert_status = AlertStatus.RESOLVED
+                            alert_status = GrafanaProvider._get_alertmanager_status(
+                                alert
+                            )
 
                             # Extract severity
                             alert_severity = labels.get("severity", "info")
