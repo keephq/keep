@@ -17,6 +17,11 @@ from keep.providers.providers_service import ProvidersService
 from keep.workflowmanager.workflowstore import WorkflowStore
 
 PORT = int(os.environ.get("PORT", 8080))
+# Keep these as config defaults so GUNICORN_CMD_ARGS and explicit CLI flags win.
+bind = os.environ.get("KEEP_API_BIND", f"0.0.0.0:{PORT}")
+workers = int(os.environ.get("KEEP_API_WORKERS", "4"))
+if workers < 1:
+    raise ValueError("KEEP_API_WORKERS must be a positive integer")
 PROVISION_RESOURCES = os.environ.get("PROVISION_RESOURCES", "true") == "true"
 
 keep.api.logging.setup_logging()
@@ -63,6 +68,7 @@ def on_starting(server=None):
         IdentityManagerTypes.NOAUTH.value,
         IdentityManagerTypes.OAUTH2PROXY.value,
         IdentityManagerTypes.ONELOGIN.value,
+        IdentityManagerTypes.OIDC.value,
         IdentityManagerTypes.KEYCLOAK.value,
         IdentityManagerTypes.OKTA.value,
         "no_auth",  # backwards compatibility
@@ -71,6 +77,7 @@ def on_starting(server=None):
         excluded_from_default_user = [
             IdentityManagerTypes.OAUTH2PROXY.value,
             IdentityManagerTypes.ONELOGIN.value,
+            IdentityManagerTypes.OIDC.value,
             IdentityManagerTypes.KEYCLOAK.value,
             IdentityManagerTypes.OKTA.value,
         ]

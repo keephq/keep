@@ -103,6 +103,9 @@ ALLOWED_INCIDENT_FILTERS = [
     "assignee",
 ]
 KEEP_AUDIT_EVENTS_ENABLED = config("KEEP_AUDIT_EVENTS_ENABLED", cast=bool, default=True)
+KEEP_CUSTOM_DEDUPLICATION_ENABLED = config(
+    "KEEP_CUSTOM_DEDUPLICATION_ENABLED", cast=bool, default=True
+)
 
 INTERVAL_WORKFLOWS_RELAUNCH_TIMEOUT = timedelta(minutes=60)
 WORKFLOWS_TIMEOUT = timedelta(minutes=120)
@@ -2584,6 +2587,13 @@ def get_deduplication_rule_by_id(tenant_id, rule_id: str):
 
 
 def get_custom_deduplication_rule(tenant_id, provider_id, provider_type):
+    # check the custom deduplication flag here so every caller behaves the same
+    if not KEEP_CUSTOM_DEDUPLICATION_ENABLED:
+        return None
+    # alerts ingested without a provider are attributed to the "keep" provider.
+    # normalizing here so all callers resolve the same rule row
+    if not provider_type:
+        provider_type = "keep"
     with Session(engine) as session:
         rule = session.exec(
             select(AlertDeduplicationRule)
@@ -4604,11 +4614,14 @@ def get_last_alerts_for_incidents(
 
 
 def remove_alerts_to_incident_by_incident_id(
-    tenant_id: str, incident_id: str | UUID, fingerprints: List[str]
+    tenant_id: str,
+    incident_id: str | UUID,
+    fingerprints: List[str],
+    session: Optional[Session] = None,
 ) -> Optional[int]:
     if isinstance(incident_id, str):
         incident_id = __convert_to_uuid(incident_id)
-    with Session(engine) as session:
+    with existed_or_new_session(session) as session:
         incident = session.exec(
             select(Incident).where(
                 Incident.tenant_id == tenant_id,
@@ -4833,6 +4846,7 @@ def merge_incidents_to_id(
         merged_incident_ids = []
         failed_incident_ids = []
         for source_incident in source_incidents:
+            source_incident_id = source_incident.id
             source_incident_alerts_fingerprints = [
                 alert.fingerprint for alert in source_incident.alerts
             ]
@@ -4841,15 +4855,21 @@ def merge_incidents_to_id(
             source_incident.status = IncidentStatus.MERGED.value
             source_incident.merged_by = merged_by
             try:
+                # Same session: a second connection would wait forever on the
+                # row lock this session holds on the source incident.
                 remove_alerts_to_incident_by_incident_id(
                     tenant_id,
-                    source_incident.id,
-                    [alert.fingerprint for alert in source_incident.alerts],
+                    source_incident_id,
+                    source_incident_alerts_fingerprints,
+                    session=session,
                 )
             except OperationalError as e:
                 logger.error(
-                    f"Error removing alerts from incident {source_incident.id}: {e}"
+                    f"Error removing alerts from incident {source_incident_id}: {e}"
                 )
+                session.rollback()
+                failed_incident_ids.append(source_incident_id)
+                continue
             try:
                 add_alerts_to_incident(
                     tenant_id,
@@ -4857,12 +4877,13 @@ def merge_incidents_to_id(
                     source_incident_alerts_fingerprints,
                     session=session,
                 )
-                merged_incident_ids.append(source_incident.id)
+                merged_incident_ids.append(source_incident_id)
             except OperationalError as e:
                 logger.error(
-                    f"Error adding alerts to incident {destination_incident.id} from {source_incident.id}: {e}"
+                    f"Error adding alerts to incident {destination_incident_id} from {source_incident_id}: {e}"
                 )
-                failed_incident_ids.append(source_incident.id)
+                session.rollback()
+                failed_incident_ids.append(source_incident_id)
 
         session.commit()
         session.refresh(destination_incident)

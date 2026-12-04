@@ -13,6 +13,12 @@ from keep.api.core.dependencies import SINGLE_TENANT_UUID
 from keep.api.models.action_type import ActionType
 from keep.api.models.alert import AlertDto, AlertStatus
 from keep.api.models.db.alert import Alert
+from keep.api.models.db.enrichment_event import (
+    EnrichmentEvent,
+    EnrichmentLog,
+    EnrichmentStatus,
+    EnrichmentType,
+)
 from keep.api.models.db.extraction import ExtractionRule
 from keep.api.models.db.mapping import MappingRule
 from keep.api.models.db.topology import TopologyService
@@ -223,6 +229,48 @@ def test_run_extraction_rules_with_conditions(mock_session, mock_alert_dto):
     assert enriched_event.source_name == "test_source"
 
 
+def test_run_extraction_rule_by_id_with_condition(mock_session):
+    """
+    Executing a rule with a CEL condition against a stored alert must not fail
+    on the alert id (a UUID), and must leave the stored event untouched.
+    """
+    alert_id = uuid.uuid4()
+    stored_event = {
+        "name": "Test Alert",
+        "status": "firing",
+        "source": ["test_source"],
+    }
+    alert = Alert(
+        id=alert_id,
+        tenant_id="test_tenant",
+        provider_type="test",
+        provider_id="test",
+        fingerprint="mock_fingerprint",
+        event=dict(stored_event),
+    )
+    rule = ExtractionRule(
+        id=3,
+        tenant_id="test_tenant",
+        priority=1,
+        attribute="{{ name }}",
+        regex="(?P<service_name>Test) (?P<alert_type>Alert)",
+        disabled=False,
+        pre=False,
+        condition='status == "firing"',
+    )
+
+    enrichment_bl = EnrichmentsBl(tenant_id="test_tenant", db=mock_session)
+    with patch(
+        "keep.api.bl.enrichments_bl.get_extraction_rule_by_id", return_value=rule
+    ):
+        enriched_event = enrichment_bl.run_extraction_rule_by_id(rule.id, alert)
+
+    assert enriched_event["service_name"] == "Test"
+    assert enriched_event["alert_type"] == "Alert"
+    assert enriched_event["event_id"] == str(alert_id)
+    assert alert.event == stored_event
+
+
 def test_run_mapping_rules_applies(mock_session, mock_alert_dto):
     # Setup a mapping rule
     rule = MappingRule(
@@ -393,6 +441,92 @@ def test_check_matcher_with_or_condition(mock_session, mock_alert_dto):
     mock_alert_dto.severity = "low"
     enrichment_bl.run_mapping_rules(mock_alert_dto)
     assert not hasattr(mock_alert_dto, "service")
+
+
+def test_run_mapping_rules_tracks_enrichment_event_with_db_alert_id(
+    db_session, mock_alert_dto
+):
+    """
+    AlertDto.id holds the provider's alert id (e.g. "InstanceDown"), which is
+    not a UUID. The enrichment event must be tracked with the database alert
+    id (AlertDto.event_id), otherwise it is silently dropped and the rule's
+    executions page stays empty.
+    """
+    rule = MappingRule(
+        id=1,
+        tenant_id=SINGLE_TENANT_UUID,
+        priority=1,
+        matchers=[["name"]],
+        rows=[{"name": "Test Alert", "service": "new_service"}],
+        name="new_rule",
+        disabled=False,
+        type="csv",
+    )
+    db_session.add(rule)
+    db_session.commit()
+
+    db_alert_id = str(uuid.uuid4())
+    # e.g. a prometheus alert, where the provider id is not a UUID
+    mock_alert_dto.id = "InstanceDown"
+    # set by process_event_task after the alert is saved to the database
+    mock_alert_dto.event_id = db_alert_id
+
+    enrichment_bl = EnrichmentsBl(tenant_id=SINGLE_TENANT_UUID, db=db_session)
+    enrichment_bl.run_mapping_rules(mock_alert_dto)
+
+    # the alert was enriched
+    assert mock_alert_dto.service == "new_service"
+
+    # the execution is tracked and references the database alert id
+    events = db_session.query(EnrichmentEvent).all()
+    assert len(events) == 1
+    assert str(events[0].alert_id) == db_alert_id
+    assert events[0].rule_id == 1
+    assert events[0].status == EnrichmentStatus.SUCCESS.value
+    assert events[0].enrichment_type == EnrichmentType.MAPPING.value
+    assert events[0].enriched_fields == {"service": "new_service"}
+
+    # execution logs are attached to the event
+    logs = (
+        db_session.query(EnrichmentLog)
+        .filter(EnrichmentLog.enrichment_event_id == events[0].id)
+        .all()
+    )
+    assert len(logs) > 0
+
+
+def test_run_mapping_rules_skips_tracking_without_valid_alert_id(
+    db_session, mock_alert_dto
+):
+    """
+    When neither AlertDto.id nor AlertDto.event_id is a valid UUID (the alert
+    is not yet saved to the database), the enrichment still happens but no
+    execution is tracked.
+    """
+    rule = MappingRule(
+        id=1,
+        tenant_id=SINGLE_TENANT_UUID,
+        priority=1,
+        matchers=[["name"]],
+        rows=[{"name": "Test Alert", "service": "new_service"}],
+        name="new_rule",
+        disabled=False,
+        type="csv",
+    )
+    db_session.add(rule)
+    db_session.commit()
+
+    # provider id only, no database alert id (event_id) available
+    mock_alert_dto.id = "InstanceDown"
+
+    enrichment_bl = EnrichmentsBl(tenant_id=SINGLE_TENANT_UUID, db=db_session)
+    enrichment_bl.run_mapping_rules(mock_alert_dto)
+
+    # the alert was still enriched
+    assert mock_alert_dto.service == "new_service"
+    # but no execution could be tracked
+    events = db_session.query(EnrichmentEvent).all()
+    assert len(events) == 0
 
 
 @pytest.mark.parametrize(
