@@ -8,7 +8,13 @@ import pytest
 
 from keep.api.bl.enrichments_bl import EnrichmentsBl
 from keep.api.bl.incidents_bl import IncidentBl
+from keep.api.core.db import (
+    add_alerts_to_incident,
+    create_incident_from_dict,
+    remove_alerts_to_incident_by_incident_id,
+)
 from keep.api.core.dependencies import SINGLE_TENANT_UUID
+from keep.api.core.incidents import get_last_incidents_by_cel
 from keep.api.models.action_type import ActionType
 from keep.api.models.alert import AlertDto, AlertStatus
 from keep.api.models.db.mapping import MappingRule
@@ -1486,6 +1492,59 @@ def test_search_alerts_by_cel(
             limit=limit,
         ),
     )
+
+@pytest.mark.parametrize("query_path", ["alerts", "incidents"])
+def test_unlinked_alert_excluded_from_incident_cel_queries(
+    create_alert, db_session, query_path
+):
+    fingerprint = "unlinked-alert"
+    create_alert(fingerprint, AlertStatus.FIRING, datetime.datetime.utcnow())
+    incident = create_incident_from_dict(
+        SINGLE_TENANT_UUID,
+        {"user_generated_name": "Test incident", "status": "firing"},
+        session=db_session,
+    )
+    add_alerts_to_incident(
+        SINGLE_TENANT_UUID, incident, [fingerprint], session=db_session
+    )
+    auth = AuthenticatedEntity(tenant_id=SINGLE_TENANT_UUID, email="test")
+
+    def matching_count():
+        if query_path == "alerts":
+            result = query_alerts(
+                request=MagicMock(),
+                query=QueryDto(
+                    cel=f"fingerprint == '{fingerprint}' && incident.id == null"
+                ),
+                bg_tasks=MagicMock(),
+                authenticated_entity=auth,
+            )
+            assert len(result["results"]) == result["count"]
+            return result["count"]
+        with patch("keep.api.core.incidents.engine", db_session.get_bind()):
+            incidents, count = get_last_incidents_by_cel(
+                SINGLE_TENANT_UUID, cel=f"alert.fingerprint == '{fingerprint}'"
+            )
+        assert len(incidents) == count
+        return count
+
+    assert matching_count() == (0 if query_path == "alerts" else 1)
+    remove_alerts_to_incident_by_incident_id(
+        SINGLE_TENANT_UUID, incident.id, [fingerprint], session=db_session
+    )
+    assert matching_count() == (1 if query_path == "alerts" else 0)
+
+    if query_path == "alerts":
+        resolved_incident = create_incident_from_dict(
+            SINGLE_TENANT_UUID,
+            {"user_generated_name": "Resolved incident", "status": "resolved"},
+            session=db_session,
+        )
+        add_alerts_to_incident(
+            SINGLE_TENANT_UUID, resolved_incident, [fingerprint], session=db_session
+        )
+        assert matching_count() == 1
+
 
 @pytest.mark.parametrize(
     "cel_query, n_alerts",

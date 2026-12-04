@@ -29,6 +29,7 @@ from keep.api.models.db.alert import (
     LastAlertToIncident,
 )
 from keep.api.models.db.facet import FacetType
+from keep.api.models.db.helpers import NULL_FOR_DELETED_AT
 from keep.api.models.facet import FacetDto, FacetOptionDto, FacetOptionsQueryDto
 from keep.api.models.incident import IncidentSorting
 from keep.api.models.query import SortOptionsDto
@@ -241,6 +242,7 @@ def __build_base_incident_query(
                 and_(
                     LastAlertToIncident.incident_id == Incident.id,
                     LastAlertToIncident.tenant_id == tenant_id,
+                    LastAlertToIncident.deleted_at == NULL_FOR_DELETED_AT,
                 ),
             )
             .outerjoin(
