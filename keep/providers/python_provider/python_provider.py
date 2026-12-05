@@ -50,9 +50,33 @@ class PythonProvider(BaseProvider):
         parsed_code = self.io_handler.parse(code)
         try:
             output = eval(parsed_code, loaded_modules)
+        except SyntaxError as e:
+            raise ProviderException(self._describe_syntax_error(parsed_code, e)) from e
         except Exception as e:
-            raise ProviderException(e)
+            raise ProviderException(f"{e.__class__.__name__}: {e}") from e
         return output
+
+    @staticmethod
+    def _describe_syntax_error(code, error: SyntaxError) -> str:
+        """A syntax error message that shows the failing line, for the workflow run log."""
+        message = f"SyntaxError in python step code at line {error.lineno}: {error.msg}"
+        if error.text:
+            line = error.text.rstrip("\n")
+            message += f"\n    {line}"
+            if error.offset and error.offset > 0:
+                message += "\n    " + " " * (error.offset - 1) + "^"
+        if isinstance(code, str):
+            try:
+                compile(code, "<python step>", "exec")
+            except SyntaxError:
+                pass
+            else:
+                # Valid Python, but not a single expression: eval() cannot run it.
+                message += (
+                    "\nThe python step evaluates a single expression; statements such as "
+                    "assignments, loops and imports are not supported."
+                )
+        return message
 
     def dispose(self):
         """

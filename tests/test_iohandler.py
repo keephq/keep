@@ -1154,3 +1154,24 @@ def test_safe_tuple_literal_still_works(context_manager):
     ):
         result = iohandler.render(template)
     assert result == "True"
+
+
+def test_keep_inside_a_host_name_is_not_a_function_call(context_manager):
+    iohandler = IOHandler(context_manager)
+    template = (
+        "'kibana_host': 'https://keep.kb.us-central1.gcp.cloud.es.io', 'port': len(x)"
+    )
+    assert iohandler.extract_keep_functions(template) == []
+
+
+def test_keep_followed_by_a_dotted_name_is_not_a_function_call(context_manager):
+    iohandler = IOHandler(context_manager)
+    template = "keep.kb.us-central1.gcp.cloud.es.io (prod)"
+    assert iohandler.extract_keep_functions(template) == []
+
+
+def test_keep_function_after_an_operator_is_still_extracted(context_manager):
+    iohandler = IOHandler(context_manager)
+    template = "'{{ alert.name }}' == keep.lowercase('TEXT') and (keep.len('ab'))"
+    extracted = [token for token, _ in iohandler.extract_keep_functions(template)]
+    assert extracted == ["keep.lowercase('TEXT')", "keep.len('ab')"]
