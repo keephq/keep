@@ -36,6 +36,8 @@ from sqlalchemy import (
     update,
 )
 from sqlalchemy.dialects.mysql import insert as mysql_insert
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql import array as pg_array
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.exc import IntegrityError, OperationalError
@@ -3821,10 +3823,15 @@ def filter_query(session: Session, query, field, value):
             if session.bind.dialect.name == "mysql":
                 query = query.filter(func.json_overlaps(field, func.json_array(value)))
             else:
-                query = query.filter(col(field).op("?|")(func.array(value)))
+                # Incident.sources / affected_services are JSON columns; the jsonb
+                # containment operators only exist on jsonb, so cast explicitly.
+                query = query.filter(cast(field, JSONB).op("?|")(pg_array(value)))
 
         else:
-            query = query.filter(func.json_contains(field, value))
+            if session.bind.dialect.name == "mysql":
+                query = query.filter(func.json_contains(field, value))
+            else:
+                query = query.filter(cast(field, JSONB).op("?")(value))
 
     elif session.bind.dialect.name == "sqlite":
         json_each_alias = func.json_each(field).table_valued("value")

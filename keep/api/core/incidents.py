@@ -19,7 +19,11 @@ from keep.api.core.cel_to_sql.sql_providers.base import CelToSqlException
 from keep.api.core.cel_to_sql.sql_providers.get_cel_to_sql_provider_for_dialect import (
     get_cel_to_sql_provider,
 )
-from keep.api.core.db import engine, enrich_incidents_with_alerts
+from keep.api.core.db import (
+    apply_incident_filters,
+    engine,
+    enrich_incidents_with_alerts,
+)
 from keep.api.core.facets import get_facet_options, get_facets
 from keep.api.models.db.alert import (
     Alert,
@@ -475,6 +479,7 @@ def get_last_incidents_by_cel(
     with_alerts: bool = False,
     is_predicted: bool = None,
     cel: str = None,
+    filters: Optional[dict] = None,
     allowed_incident_ids: Optional[List[str]] = None,
 ) -> Tuple[list[Incident], int]:
     """
@@ -491,6 +496,7 @@ def get_last_incidents_by_cel(
         with_alerts (bool, optional): Whether to include alerts in the incidents. Defaults to False.
         is_predicted (bool, optional): Filter for predicted incidents. Defaults to None.
         cel (str, optional): The CEL (Common Event Language) filter. Defaults to None.
+        filters (dict, optional): Field filters (status, severity, assignee, sources, affected_services). Defaults to None.
         allowed_incident_ids (Optional[List[str]], optional): A list of allowed incident IDs to filter by. Defaults to None.
     Returns:
         Tuple[list[Incident], int]: A tuple containing a list of incidents and the total count of incidents.
@@ -527,6 +533,12 @@ def get_last_incidents_by_cel(
                 logger.error(f"Error mapping properties: {str(e)}")
                 return [], 0
             raise e
+
+        if filters:
+            total_count_query = apply_incident_filters(
+                session, filters, total_count_query
+            )
+            sql_query = apply_incident_filters(session, filters, sql_query)
 
         total_count = session.exec(total_count_query).one()[0]
         all_records = session.exec(sql_query).all()
