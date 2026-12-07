@@ -165,6 +165,11 @@ class TelegramProvider(BaseProvider):
             raise ProviderException(
                 f"{self.__class__.__name__} failed to notify alert message to Telegram: {e}"
             )
+        finally:
+            # Under uvicorn's uvloop policy an unclosed loop is never reclaimed by GC
+            # (uvloop's __dealloc__ only logs "deallocating an open event loop"),
+            # so each notification would leak its epoll/eventfd/pipe descriptors.
+            loop.close()
 
         self.logger.debug("Alert message notified to Telegram")
 
