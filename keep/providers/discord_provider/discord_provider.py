@@ -78,6 +78,7 @@ class DiscordProvider(BaseProvider):
         response = requests.post(
             webhook_url,
             json={"content": content, "components": components},
+            timeout=self.DEFAULT_TIMEOUT,
         )
 
         if response.status_code != 204:
