@@ -46,34 +46,31 @@ export async function createServerApiClient(): Promise<ApiClient> {
     const config = getConfig();
 
     if (process.env.AUTH_TYPE === AuthType.OAUTH2PROXY) {
-      console.log("Using OAuth2Proxy headers");
       const headersList = await headers();
       const oauth2Headers: Record<string, string> = {};
       const headerConfig = getOAuth2HeaderConfig();
-      console.log("OAuth2Proxy header config:", headerConfig);
 
       // Get header values using configured names but keep the original names
-      const value = headersList.get(headerConfig.userHeader);
-      if (value) {
-        oauth2Headers[headerConfig.userHeader] = value;
+      for (const headerName of [
+        headerConfig.userHeader,
+        headerConfig.emailHeader,
+        headerConfig.accessTokenHeader,
+        headerConfig.groupsHeader,
+      ]) {
+        const value = headersList.get(headerName);
+        if (value) {
+          oauth2Headers[headerName] = value;
+        }
       }
 
-      const emailValue = headersList.get(headerConfig.emailHeader);
-      if (emailValue) {
-        oauth2Headers[headerConfig.emailHeader] = emailValue;
+      // Forward the session cookie so that reverse proxies or sidecars which
+      // authenticate backend requests by session (e.g. oauth2-proxy) accept
+      // server-side requests made on behalf of the user.
+      const cookieValue = headersList.get("cookie");
+      if (cookieValue) {
+        oauth2Headers["cookie"] = cookieValue;
       }
 
-      const tokenValue = headersList.get(headerConfig.accessTokenHeader);
-      if (tokenValue) {
-        oauth2Headers[headerConfig.accessTokenHeader] = tokenValue;
-      }
-
-      const groupsValue = headersList.get(headerConfig.groupsHeader);
-      if (groupsValue) {
-        oauth2Headers[headerConfig.groupsHeader] = groupsValue;
-      }
-
-      console.log("OAuth2Proxy headers:", oauth2Headers);
       return new ApiClient(session, config, { headers: oauth2Headers });
     }
 
