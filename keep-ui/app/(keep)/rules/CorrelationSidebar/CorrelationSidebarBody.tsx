@@ -109,7 +109,9 @@ export const CorrelationSidebarBody = ({
       mutate();
       router.replace("/rules");
     } catch (error) {
-      showErrorToast(error, "Failed to create correlation rule");
+      showErrorToast(error, undefined, {
+        messagePrefix: "Failed to save correlation rule",
+      });
     }
   };
 
