@@ -165,6 +165,19 @@ class TelegramProvider(BaseProvider):
             raise ProviderException(
                 f"{self.__class__.__name__} failed to notify alert message to Telegram: {e}"
             )
+        finally:
+            if not loop.is_closed():
+                shutdown_coro = getattr(telegram_bot, "shutdown", None)
+                if callable(shutdown_coro):
+                    try:
+                        loop.run_until_complete(shutdown_coro())
+                    except Exception:
+                        self.logger.exception("Failed to shut down Telegram bot")
+                try:
+                    loop.run_until_complete(loop.shutdown_asyncgens())
+                except Exception:
+                    self.logger.exception("Failed to shut down event loop async generators")
+                loop.close()
 
         self.logger.debug("Alert message notified to Telegram")
 
