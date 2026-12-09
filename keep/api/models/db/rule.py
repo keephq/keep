@@ -24,7 +24,7 @@ class CreateIncidentOn(Enum):
 
 
 class RuleProvisioningConflict(ValueError):
-    """A rule name or row is already owned by Git provisioning."""
+    """A correlation rule name or ownership conflict prevents a write."""
 
 
 # TODOs/Pitfalls down the road which we hopefully need to address in the future:
@@ -56,7 +56,6 @@ class Rule(SQLModel, table=True):
     resolve_on: str = ResolveOn.NEVER.value
     create_on: str = CreateIncidentOn.ANY.value
     is_deleted: bool = False
-    is_provisioned: bool = Field(default=False)
     incident_name_template: str = None
     incident_prefix: str | None = None
     multi_level: bool = False

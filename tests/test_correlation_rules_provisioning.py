@@ -9,15 +9,11 @@ provisioned from env.
 
 import json
 from concurrent.futures import ThreadPoolExecutor
-from importlib import import_module
-from io import StringIO
 from threading import Barrier
 from unittest.mock import Mock
 
 import pytest
 import sqlalchemy as sa
-from alembic.migration import MigrationContext
-from alembic.operations import Operations
 from sqlalchemy.dialects import mssql, postgresql
 from sqlmodel import Session, SQLModel, create_engine, select
 
@@ -27,7 +23,7 @@ from keep.api.bl.correlation_rules_provisioning import (
 )
 from keep.api.core.dependencies import SINGLE_TENANT_UUID
 from keep.api.models.db.alert import Alert
-from keep.api.models.db.rule import Rule
+from keep.api.models.db.rule import Rule, RuleProvisioningConflict
 from keep.api.models.db.tenant import Tenant
 from tests.fixtures.client import client, setup_api_key, test_app  # noqa: F401
 
@@ -55,7 +51,10 @@ def _set_env(monkeypatch, *specs):
 
 
 def _provisioned_rules():
-    return [rule for rule in db.get_rules(SINGLE_TENANT_UUID) if rule.is_provisioned]
+    owned_ids = db.get_managed_correlation_rule_ids(SINGLE_TENANT_UUID)
+    return [
+        rule for rule in db.get_rules(SINGLE_TENANT_UUID) if str(rule.id) in owned_ids
+    ]
 
 
 def _all_rules():
@@ -68,6 +67,7 @@ def _all_rules():
 def test_creates_new_rule(monkeypatch, db_session):
     """Empty DB + one spec in env -> rule created and marked provisioned."""
     _set_env(monkeypatch, _spec("critical-alerts-correlation"))
+    db.write_tenant_config(SINGLE_TENANT_UUID, {"existing_setting": True})
 
     provision_correlation_rules_from_env(SINGLE_TENANT_UUID)
 
@@ -75,7 +75,10 @@ def test_creates_new_rule(monkeypatch, db_session):
     assert len(rules) == 1
     rule = rules[0]
     assert rule.name == "critical-alerts-correlation"
-    assert rule.is_provisioned is True
+    assert db.get_tenant_config(SINGLE_TENANT_UUID) == {
+        "existing_setting": True,
+        db.CORRELATION_RULE_OWNERSHIP: {rule.name: str(rule.id)},
+    }
     assert rule.definition_cel == 'severity == "critical"'
     assert rule.definition == {
         "sql": "severity = :severity",
@@ -138,6 +141,85 @@ def test_updates_existing_provisioned_rule(monkeypatch, db_session):
     assert refreshed[0].group_description == "Updated"
 
 
+def test_reconciles_rule_renamed_and_deleted_by_legacy_api(monkeypatch, db_session):
+    _set_env(monkeypatch, _spec("managed"))
+    provision_correlation_rules_from_env(SINGLE_TENANT_UUID)
+    original = _provisioned_rules()[0]
+
+    with Session(db.engine) as session:
+        legacy_rule = session.get(Rule, original.id)
+        legacy_rule.name = "renamed"
+        legacy_rule.definition = {"sql": "N/A", "params": {}}
+        legacy_rule.is_deleted = True
+        session.commit()
+
+    provision_correlation_rules_from_env(SINGLE_TENANT_UUID)
+
+    (restored,) = _provisioned_rules()
+    assert restored.id == original.id
+    assert restored.name == original.name
+    assert restored.definition == original.definition
+    assert restored.created_by == original.created_by
+
+
+def test_duplicate_name_rolls_back_full_reconciliation(monkeypatch, db_session):
+    _set_env(monkeypatch, _spec("managed"))
+    provision_correlation_rules_from_env(SINGLE_TENANT_UUID)
+    original_config = db.get_tenant_config(SINGLE_TENANT_UUID)
+
+    for _ in range(2):
+        db.create_rule(
+            tenant_id=SINGLE_TENANT_UUID,
+            name="duplicate",
+            timeframe=600,
+            timeunit="seconds",
+            definition={"sql": "N/A", "params": {}},
+            definition_cel='severity == "critical"',
+            created_by="operator",
+        )
+
+    _set_env(
+        monkeypatch,
+        _spec("managed", timeframeInSeconds=1200),
+        _spec("duplicate", adoptExisting=True),
+    )
+    with pytest.raises(RuleProvisioningConflict, match="Conflicting active rules"):
+        provision_correlation_rules_from_env(SINGLE_TENANT_UUID)
+
+    (managed,) = _provisioned_rules()
+    assert managed.timeframe == 600
+    assert db.get_tenant_config(SINGLE_TENANT_UUID) == original_config
+    assert len(_all_rules()) == 3
+
+
+def test_startup_logs_name_conflicts_and_rejects_malformed_manifests(
+    monkeypatch, db_session
+):
+    from keep.api import config as startup
+
+    monkeypatch.setattr(startup, "PROVISION_RESOURCES", True)
+    log_error = Mock()
+    monkeypatch.setattr(startup.logger, "error", log_error)
+    for target, name in (
+        (startup.ProvidersService, "provision_providers"),
+        (startup.WorkflowStore, "provision_workflows"),
+        (startup, "provision_dashboards"),
+        (startup, "provision_deduplication_rules_from_env"),
+        (startup, "provision_mapping_rules_from_env"),
+    ):
+        monkeypatch.setattr(target, name, Mock())
+
+    _set_env(monkeypatch, _spec("duplicate"), _spec("DUPLICATE"))
+    startup.provision_resources()
+    log_error.assert_called_once()
+    assert "Duplicate rule name" in str(log_error.call_args.args[1])
+    assert not _all_rules()
+
+    _set_env(monkeypatch, _spec("invalid", cel_query="("))
+    with pytest.raises(ValueError, match="invalid or unsupported CEL"):
+        startup.provision_resources()
+
+
 def test_deprovisions_rule_removed_from_env(monkeypatch, db_session):
     _set_env(monkeypatch, _spec("rule-a"), _spec("rule-b"))
     provision_correlation_rules_from_env(SINGLE_TENANT_UUID)
@@ -186,7 +268,7 @@ def test_leaves_ui_rules_untouched(monkeypatch, db_session):
     all_rules = _all_rules()
     assert len(all_rules) == 2
     ui = next(rule for rule in all_rules if rule.id == ui_rule_id)
-    assert ui.is_provisioned is False
+    assert str(ui.id) not in db.get_managed_correlation_rule_ids(SINGLE_TENANT_UUID)
     assert ui.timeframe == 300
 
 
@@ -233,9 +315,8 @@ def test_adopts_an_existing_rule_only_when_requested(monkeypatch, db_session):
     _set_env(monkeypatch, _spec("also-valid"), _spec("ui-rule"))
     with pytest.raises(ValueError, match="adoptExisting"):
         provision_correlation_rules_from_env(SINGLE_TENANT_UUID)
-    assert [(rule.id, rule.is_provisioned) for rule in _all_rules()] == [
-        (ui_rule.id, False)
-    ]
+    assert [rule.id for rule in _all_rules()] == [ui_rule.id]
+    assert not db.get_managed_correlation_rule_ids(SINGLE_TENANT_UUID)
 
     _set_env(monkeypatch, _spec("ui-rule", adoptExisting=True, groupDescription="New"))
     provision_correlation_rules_from_env(SINGLE_TENANT_UUID)
@@ -431,52 +512,6 @@ def test_mysql_lock_release_failure_preserves_write_outcome(db_session, caplog, 
     assert [rule.name for rule in db.get_rules(SINGLE_TENANT_UUID)] == (
         ["manual"] if commit else []
     )
-
-
-def test_sql_server_downgrade_drops_the_default_before_the_column():
-    migration = import_module(
-        "keep.api.models.db.migrations.versions.2026-07-12-09-30_b3f1c9a24d70"
-    )
-    sql = StringIO()
-    context = MigrationContext.configure(
-        dialect_name="mssql", opts={"as_sql": True, "output_buffer": sql}
-    )
-    with Operations.context(context):
-        migration.downgrade()
-
-    statements = sql.getvalue()
-    assert "drop constraint" in statements.lower()
-    assert "DROP COLUMN is_provisioned" in statements
-
-
-def test_migration_preserves_linked_incidents():
-    migration = import_module(
-        "keep.api.models.db.migrations.versions.2026-07-12-09-30_b3f1c9a24d70"
-    )
-    engine = create_engine("sqlite://")
-    with engine.begin() as conn:
-        conn.exec_driver_sql("PRAGMA foreign_keys=ON")
-        conn.exec_driver_sql(
-            'CREATE TABLE "rule" (id INTEGER PRIMARY KEY, threshold INTEGER CHECK (threshold > 0))'
-        )
-        conn.exec_driver_sql(
-            'CREATE TABLE incident (id INTEGER PRIMARY KEY, rule_id INTEGER REFERENCES "rule" ON DELETE CASCADE)'
-        )
-        conn.exec_driver_sql('INSERT INTO "rule" VALUES (1, 1)')
-        conn.exec_driver_sql("INSERT INTO incident VALUES (1, 1)")
-
-        with Operations.context(MigrationContext.configure(conn)):
-            migration.upgrade()
-            assert (
-                conn.exec_driver_sql('SELECT is_provisioned FROM "rule"').scalar() == 0
-            )
-            assert conn.exec_driver_sql("SELECT rule_id FROM incident").scalar() == 1
-            migration.downgrade()
-
-        assert conn.exec_driver_sql("SELECT rule_id FROM incident").scalar() == 1
-        with pytest.raises(sa.exc.IntegrityError):
-            conn.exec_driver_sql('INSERT INTO "rule" VALUES (2, 0)')
-    engine.dispose()
 
 
 def test_reads_from_json_file_path(monkeypatch, tmp_path, db_session):

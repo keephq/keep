@@ -13,6 +13,7 @@ from keep.api.bl.mapping_rules_provisioning import provision_mapping_rules_from_
 from keep.api.core.db_on_start import migrate_db, try_create_single_tenant
 from keep.api.core.dependencies import SINGLE_TENANT_UUID
 from keep.api.core.tenant_configuration import TenantConfiguration
+from keep.api.models.db.rule import RuleProvisioningConflict
 from keep.api.routes.dashboard import provision_dashboards
 from keep.identitymanager.identitymanagerfactory import IdentityManagerTypes
 from keep.providers.providers_factory import ProvidersFactory
@@ -49,8 +50,12 @@ def provision_resources():
         provision_mapping_rules_from_env(SINGLE_TENANT_UUID)
         logger.info("Mapping rules provisioned successfully")
         logger.info("Provisioning correlation rules")
-        provision_correlation_rules_from_env(SINGLE_TENANT_UUID)
-        logger.info("Correlation rules provisioned successfully")
+        try:
+            provision_correlation_rules_from_env(SINGLE_TENANT_UUID)
+        except RuleProvisioningConflict as exc:
+            logger.error("Skipped correlation rule provisioning: %s", exc)
+        else:
+            logger.info("Correlation rules provisioned successfully")
     else:
         logger.info("Provisioning resources is disabled")
 

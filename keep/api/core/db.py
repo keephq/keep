@@ -2294,17 +2294,27 @@ def correlation_rule_session(tenant_id: str) -> Iterator[Session]:
                         )
 
 
-def _check_managed_rule_name(session: Session, tenant_id: str, name: str) -> None:
-    managed_names = session.exec(
-        select(Rule.name).where(
-            Rule.tenant_id == tenant_id,
-            Rule.is_provisioned == expression.true(),
-            Rule.is_deleted == expression.false(),
-        )
-    )
-    if any(
-        managed_name.casefold() == name.casefold() for managed_name in managed_names
-    ):
+CORRELATION_RULE_OWNERSHIP = "correlation_rule_ownership"
+
+
+def correlation_rule_ownership(configuration: dict | None) -> dict[str, str]:
+    return (configuration or {}).get(CORRELATION_RULE_OWNERSHIP, {})
+
+
+def _get_correlation_rule_ownership(session: Session, tenant_id: str) -> dict[str, str]:
+    configuration = session.exec(
+        select(Tenant.configuration).where(Tenant.id == tenant_id)
+    ).first()
+    return correlation_rule_ownership(configuration)
+
+
+def get_managed_correlation_rule_ids(tenant_id: str) -> set[str]:
+    with Session(engine) as session:
+        return set(_get_correlation_rule_ownership(session, tenant_id).values())
+
+
+def _check_managed_rule_name(ownership: dict[str, str], name: str) -> None:
+    if name.casefold() in ownership:
         raise RuleProvisioningConflict(f"Correlation rule {name!r} is managed by Git")
 
 
@@ -2337,7 +2347,9 @@ def create_rule(
     )
     with rule_context as rule_session:
         if not is_provisioned:
-            _check_managed_rule_name(rule_session, tenant_id, name)
+            _check_managed_rule_name(
+                _get_correlation_rule_ownership(rule_session, tenant_id), name
+            )
         rule = Rule(
             tenant_id=tenant_id,
             name=name,
@@ -2358,7 +2370,6 @@ def create_rule(
             multi_level_property_name=multi_level_property_name,
             threshold=threshold,
             assignee=assignee,
-            is_provisioned=is_provisioned,
         )
         rule_session.add(rule)
         if session is None:
@@ -2397,11 +2408,12 @@ def update_rule(
         ).first()
 
         if rule:
-            if rule.is_provisioned:
+            ownership = _get_correlation_rule_ownership(session, tenant_id)
+            if str(rule.id) in ownership.values():
                 raise RuleProvisioningConflict(
                     "Provisioned correlation rule cannot be updated"
                 )
-            _check_managed_rule_name(session, tenant_id, name)
+            _check_managed_rule_name(ownership, name)
             rule.name = name
             rule.timeframe = timeframe
             rule.timeunit = timeunit
@@ -2470,7 +2482,8 @@ def delete_rule(tenant_id, rule_id):
         ).first()
 
         if rule and not rule.is_deleted:
-            if rule.is_provisioned:
+            ownership = _get_correlation_rule_ownership(session, tenant_id)
+            if str(rule.id) in ownership.values():
                 raise RuleProvisioningConflict(
                     "Provisioned correlation rule cannot be deleted"
                 )

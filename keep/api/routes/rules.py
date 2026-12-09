@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from keep.api.core.cel_to_sql.cel_ast_converter import CelToAstConverter
 from keep.api.core.db import create_rule as create_rule_db
 from keep.api.core.db import delete_rule as delete_rule_db
+from keep.api.core.db import get_managed_correlation_rule_ids
 from keep.api.core.db import get_rule_distribution as get_rule_distribution_db
 from keep.api.core.db import get_rule_incidents_count_db
 from keep.api.core.db import get_rules as get_rules_db
@@ -36,8 +37,10 @@ def get_rules(
     rules_incidents = get_rule_incidents_count_db(tenant_id=tenant_id)
     logger.info("Got rules")
     # return rules
+    managed_ids = get_managed_correlation_rule_ids(tenant_id)
     rules = [rule.model_dump() for rule in rules]
     for rule in rules:
+        rule["is_provisioned"] = str(rule["id"]) in managed_ids
         rule["distribution"] = rules_dist.get(rule["id"], [])
         rule["incidents"] = rules_incidents.get(rule["id"], 0)
         rule["definition_cel_ast"] = CelToAstConverter().convert_to_ast(
@@ -87,7 +90,7 @@ async def create_rule(
     except RuleProvisioningConflict as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     logger.info("Rule created")
-    return rule
+    return rule.model_dump() | {"is_provisioned": False}
 
 
 @router.delete(
@@ -210,7 +213,7 @@ async def update_rule(
 
     if rule:
         logger.info(f"Rule {rule_id} updated")
-        return rule
+        return rule.model_dump() | {"is_provisioned": False}
     else:
         logger.info(f"Rule {rule_id} not found")
         raise HTTPException(status_code=404, detail="Rule not found")
