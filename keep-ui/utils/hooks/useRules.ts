@@ -5,6 +5,7 @@ import { CelAst } from "../cel-ast";
 export type Rule = {
   id: string;
   name: string;
+  is_provisioned?: boolean;
   item_description: string | null;
   group_description: string | null;
   grouping_criteria: string[];
