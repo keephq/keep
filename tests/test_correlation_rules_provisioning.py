@@ -8,15 +8,28 @@ provisioned from env.
 """
 
 import json
+from concurrent.futures import ThreadPoolExecutor
+from importlib import import_module
+from io import StringIO
+from threading import Barrier
+from unittest.mock import Mock
 
-from sqlmodel import Session, select
+import pytest
+import sqlalchemy as sa
+from alembic.migration import MigrationContext
+from alembic.operations import Operations
+from sqlalchemy.dialects import mssql, postgresql
+from sqlmodel import Session, SQLModel, create_engine, select
 
 import keep.api.core.db as db
 from keep.api.bl.correlation_rules_provisioning import (
     provision_correlation_rules_from_env,
 )
 from keep.api.core.dependencies import SINGLE_TENANT_UUID
+from keep.api.models.db.alert import Alert
 from keep.api.models.db.rule import Rule
+from keep.api.models.db.tenant import Tenant
+from tests.fixtures.client import client, setup_api_key, test_app  # noqa: F401
 
 ENV_VAR = "KEEP_CORRELATION_RULES"
 
@@ -97,7 +110,10 @@ def test_is_idempotent(monkeypatch, db_session):
 
 def test_updates_existing_provisioned_rule(monkeypatch, db_session):
     """A previously-provisioned rule gets its content refreshed from the env, id preserved."""
-    _set_env(monkeypatch, _spec("rule-a", timeframeInSeconds=600))
+    _set_env(
+        monkeypatch,
+        _spec("rule-a", timeframeInSeconds=600, groupDescription="Original"),
+    )
     provision_correlation_rules_from_env(SINGLE_TENANT_UUID)
     original = _provisioned_rules()[0]
     original_id = original.id
@@ -110,13 +126,16 @@ def test_updates_existing_provisioned_rule(monkeypatch, db_session):
         session.commit()
 
     # Re-provision with the env value -> timeframe reset to 600
-    _set_env(monkeypatch, _spec("rule-a", timeframeInSeconds=600))
+    _set_env(
+        monkeypatch, _spec("rule-a", timeframeInSeconds=600, groupDescription="Updated")
+    )
     provision_correlation_rules_from_env(SINGLE_TENANT_UUID)
 
     refreshed = _provisioned_rules()
     assert len(refreshed) == 1
     assert refreshed[0].id == original_id
     assert refreshed[0].timeframe == 600
+    assert refreshed[0].group_description == "Updated"
 
 
 def test_deprovisions_rule_removed_from_env(monkeypatch, db_session):
@@ -132,7 +151,7 @@ def test_deprovisions_rule_removed_from_env(monkeypatch, db_session):
     assert remaining[0].name == "rule-a"
 
 
-def test_deprovisions_all_when_env_unset(monkeypatch, db_session):
+def test_unset_leaves_provisioned_rules_alone(monkeypatch, db_session):
     _set_env(monkeypatch, _spec("rule-a"), _spec("rule-b"))
     provision_correlation_rules_from_env(SINGLE_TENANT_UUID)
     assert len(_provisioned_rules()) == 2
@@ -140,7 +159,12 @@ def test_deprovisions_all_when_env_unset(monkeypatch, db_session):
     monkeypatch.delenv(ENV_VAR)
     provision_correlation_rules_from_env(SINGLE_TENANT_UUID)
 
-    assert len(_provisioned_rules()) == 0
+    assert len(_provisioned_rules()) == 2
+
+    _set_env(monkeypatch)
+    provision_correlation_rules_from_env(SINGLE_TENANT_UUID)
+
+    assert not _provisioned_rules()
 
 
 def test_leaves_ui_rules_untouched(monkeypatch, db_session):
@@ -166,32 +190,293 @@ def test_leaves_ui_rules_untouched(monkeypatch, db_session):
     assert ui.timeframe == 300
 
 
-def test_invalid_cel_is_skipped(monkeypatch, db_session):
-    """A spec with an unparseable celQuery is skipped; valid specs still provision."""
-    _set_env(
-        monkeypatch,
-        _spec("valid-rule"),
-        _spec("broken-rule", cel_query="severity == "),
+@pytest.mark.parametrize(
+    "invalid",
+    [
+        _spec("broken", cel_query="severity == "),
+        _spec("broken", cel_query='name.matches("^example")'),
+        _spec("broken", threshold=0),
+        _spec("broken", threshold=True),
+        _spec("broken", groupingCriteria=[1]),
+        _spec("broken", multiLevel=True),
+        {"ruleNmae": "broken"},
+        _spec("VALID"),
+    ],
+)
+def test_invalid_manifest_preserves_all_existing_rules(
+    monkeypatch, db_session, invalid
+):
+    _set_env(monkeypatch, _spec("existing"))
+    provision_correlation_rules_from_env(SINGLE_TENANT_UUID)
+    original_id = _provisioned_rules()[0].id
+
+    _set_env(monkeypatch, _spec("valid"), invalid)
+    with pytest.raises(ValueError):
+        provision_correlation_rules_from_env(SINGLE_TENANT_UUID)
+
+    assert [(rule.name, rule.id) for rule in _provisioned_rules()] == [
+        ("existing", original_id)
+    ]
+
+
+def test_adopts_an_existing_rule_only_when_requested(monkeypatch, db_session):
+    ui_rule = db.create_rule(
+        tenant_id=SINGLE_TENANT_UUID,
+        name="ui-rule",
+        definition={"sql": "1=1", "params": {}},
+        timeframe=300,
+        timeunit="seconds",
+        definition_cel='source == "grafana"',
+        created_by="operator",
     )
 
+    _set_env(monkeypatch, _spec("also-valid"), _spec("ui-rule"))
+    with pytest.raises(ValueError, match="adoptExisting"):
+        provision_correlation_rules_from_env(SINGLE_TENANT_UUID)
+    assert [(rule.id, rule.is_provisioned) for rule in _all_rules()] == [
+        (ui_rule.id, False)
+    ]
+
+    _set_env(monkeypatch, _spec("ui-rule", adoptExisting=True, groupDescription="New"))
     provision_correlation_rules_from_env(SINGLE_TENANT_UUID)
+    adopted = _provisioned_rules()[0]
+    assert adopted.id == ui_rule.id
+    assert adopted.group_description == "New"
 
-    rules = _provisioned_rules()
-    assert len(rules) == 1
-    assert rules[0].name == "valid-rule"
 
-
-def test_missing_required_field_is_skipped(monkeypatch, db_session):
-    """A spec missing a required field is skipped; valid specs still provision."""
-    incomplete = _spec("incomplete-rule")
-    del incomplete["timeframeInSeconds"]
-    _set_env(monkeypatch, _spec("valid-rule"), incomplete)
-
+@pytest.mark.parametrize("test_app", ["NO_AUTH"], indirect=True)
+def test_rules_api_respects_managed_ownership(client, db_session, monkeypatch):
+    setup_api_key(db_session, "test-rule-key")
+    client.headers["x-api-key"] = "test-rule-key"
+    _set_env(monkeypatch, _spec("managed"))
     provision_correlation_rules_from_env(SINGLE_TENANT_UUID)
+    managed_id = _provisioned_rules()[0].id
 
-    rules = _provisioned_rules()
-    assert len(rules) == 1
-    assert rules[0].name == "valid-rule"
+    assert client.post("/rules", json=_spec("MANAGED")).status_code == 409
+    assert client.put(f"/rules/{managed_id}", json=_spec("renamed")).status_code == 409
+    assert client.delete(f"/rules/{managed_id}").status_code == 409
+
+    response = client.post("/rules", json=_spec("manual", groupDescription="Original"))
+    assert response.status_code == 200
+    assert response.json()["is_provisioned"] is False
+    manual_id = response.json()["id"]
+    assert client.put(f"/rules/{manual_id}", json=_spec("managed")).status_code == 409
+    response = client.put(f"/rules/{manual_id}", json=_spec("manual", threshold=0))
+    assert response.status_code == 400
+    assert response.json()["detail"] == "threshold is required"
+
+    response = client.put(
+        f"/rules/{manual_id}", json=_spec("manual-edited", requireApprove=False)
+    )
+    assert response.status_code == 200
+    assert response.json()["group_description"] == "Original"
+
+    response = client.put(
+        f"/rules/{manual_id}",
+        json=_spec("manual-renamed", requireApprove=False, groupDescription="Updated"),
+    )
+    assert response.status_code == 200
+    assert response.json()["name"] == "manual-renamed"
+    assert response.json()["group_description"] == "Original"
+    assert client.delete(f"/rules/{manual_id}").status_code == 200
+    assert [rule.name for rule in db.get_rules(SINGLE_TENANT_UUID)] == ["managed"]
+
+
+def test_concurrent_startup_creates_one_rule(monkeypatch, tmp_path):
+    engine = create_engine(f"sqlite:///{tmp_path / 'keep.sqlite'}")
+    monkeypatch.setattr(db, "engine", engine)
+    SQLModel.metadata.create_all(engine)
+    with Session(engine) as session:
+        session.add(Tenant(id=SINGLE_TENANT_UUID, name="Test tenant"))
+        session.commit()
+
+    _set_env(monkeypatch, _spec("shared"))
+    ready = Barrier(2)
+
+    def start():
+        ready.wait(timeout=5)
+        provision_correlation_rules_from_env(SINGLE_TENANT_UUID)
+
+    try:
+        with ThreadPoolExecutor(max_workers=2) as workers:
+            futures = [workers.submit(start) for _ in range(2)]
+            for future in futures:
+                future.result(timeout=10)
+        assert [rule.name for rule in _provisioned_rules()] == ["shared"]
+    finally:
+        engine.dispose()
+
+
+@pytest.mark.parametrize(
+    ("dialect", "lock_clause"),
+    [
+        (mssql.dialect(), "WITH (UPDLOCK, HOLDLOCK)"),
+        (postgresql.dialect(), "FOR NO KEY UPDATE"),
+    ],
+)
+def test_tenant_lock_compiles_for_dialect(dialect, lock_clause):
+    session = Mock()
+    session.get_bind.return_value.dialect = dialect
+    db._lock_correlation_rules(session, SINGLE_TENANT_UUID)
+    query = session.exec.call_args.args[0]
+    assert lock_clause in str(query.compile(dialect=dialect))
+
+
+def test_create_rule_uses_callers_locked_transaction(db_session):
+    with db.correlation_rule_session(SINGLE_TENANT_UUID) as session:
+        rule = db.create_rule(
+            tenant_id=SINGLE_TENANT_UUID,
+            name="manual",
+            definition={"sql": "1=1", "params": {}},
+            timeframe=300,
+            timeunit="seconds",
+            definition_cel='source == "grafana"',
+            created_by="operator",
+            session=session,
+        )
+        session.flush()
+        assert session.get(Rule, rule.id) is rule
+        session.rollback()
+
+    assert db.get_rules(SINGLE_TENANT_UUID) == []
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("db_session", [{"db": "mysql"}], indirect=True)
+def test_mysql_rule_write_allows_alert_insert_for_same_tenant(db_session):
+    with db.correlation_rule_session(SINGLE_TENANT_UUID) as rule_session:
+        db.create_rule(
+            tenant_id=SINGLE_TENANT_UUID,
+            name="manual",
+            definition={"sql": "1=1", "params": {}},
+            timeframe=300,
+            timeunit="seconds",
+            definition_cel='source == "grafana"',
+            created_by="operator",
+            session=rule_session,
+        )
+        rule_session.flush()
+
+        with db.engine.connect() as connection:
+            timeout = connection.exec_driver_sql(
+                "SELECT @@SESSION.innodb_lock_wait_timeout"
+            ).scalar_one()
+            connection.execute(sa.text("SET SESSION innodb_lock_wait_timeout = 1"))
+            try:
+                connection.execute(
+                    sa.insert(Alert.__table__).values(
+                        tenant_id=SINGLE_TENANT_UUID,
+                        timestamp=sa.func.now(),
+                        provider_type="grafana",
+                        event={},
+                        fingerprint="alert-during-rule-write",
+                    )
+                )
+                connection.commit()
+            finally:
+                connection.execute(
+                    sa.text("SET SESSION innodb_lock_wait_timeout = :timeout"),
+                    {"timeout": timeout},
+                )
+
+        rule_session.commit()
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("db_session", [{"db": "mysql"}], indirect=True)
+@pytest.mark.parametrize("commit", [True, False], ids=["commit", "rollback"])
+def test_mysql_lock_release_failure_preserves_write_outcome(db_session, caplog, commit):
+    lock_names = []
+    discarded = []
+
+    def fail_release(connection, cursor, statement, parameters, context, executemany):
+        if "release_lock(" in statement.lower():
+            lock_names.append(next(iter(parameters.values())))
+            raise RuntimeError("injected RELEASE_LOCK failure")
+
+    def record_invalidation(dbapi_connection, connection_record, exception):
+        discarded.append(dbapi_connection)
+
+    fields = {
+        "tenant_id": SINGLE_TENANT_UUID,
+        "name": "manual",
+        "definition": {"sql": "1=1", "params": {}},
+        "timeframe": 300,
+        "timeunit": "seconds",
+        "definition_cel": 'source == "grafana"',
+        "created_by": "operator",
+    }
+    sa.event.listen(db.engine, "before_cursor_execute", fail_release)
+    sa.event.listen(db.engine, "invalidate", record_invalidation)
+    try:
+        if commit:
+            assert db.create_rule(**fields).name == "manual"
+        else:
+            write_error = ValueError("injected rule write failure")
+            with pytest.raises(ValueError) as raised:
+                with db.correlation_rule_session(SINGLE_TENANT_UUID) as session:
+                    db.create_rule(**fields, session=session)
+                    session.flush()
+                    raise write_error
+            assert raised.value is write_error
+    finally:
+        sa.event.remove(db.engine, "invalidate", record_invalidation)
+        sa.event.remove(db.engine, "before_cursor_execute", fail_release)
+
+    assert len(discarded) == 1
+    assert "Failed to release MySQL correlation rule lock" in caplog.text
+    (lock_name,) = lock_names
+    with db.engine.connect() as connection:
+        assert connection.scalar(select(sa.func.is_free_lock(lock_name))) == 1
+    assert [rule.name for rule in db.get_rules(SINGLE_TENANT_UUID)] == (
+        ["manual"] if commit else []
+    )
+
+
+def test_sql_server_downgrade_drops_the_default_before_the_column():
+    migration = import_module(
+        "keep.api.models.db.migrations.versions.2026-07-12-09-30_b3f1c9a24d70"
+    )
+    sql = StringIO()
+    context = MigrationContext.configure(
+        dialect_name="mssql", opts={"as_sql": True, "output_buffer": sql}
+    )
+    with Operations.context(context):
+        migration.downgrade()
+
+    statements = sql.getvalue()
+    assert "drop constraint" in statements.lower()
+    assert "DROP COLUMN is_provisioned" in statements
+
+
+def test_migration_preserves_linked_incidents():
+    migration = import_module(
+        "keep.api.models.db.migrations.versions.2026-07-12-09-30_b3f1c9a24d70"
+    )
+    engine = create_engine("sqlite://")
+    with engine.begin() as conn:
+        conn.exec_driver_sql("PRAGMA foreign_keys=ON")
+        conn.exec_driver_sql(
+            'CREATE TABLE "rule" (id INTEGER PRIMARY KEY, threshold INTEGER CHECK (threshold > 0))'
+        )
+        conn.exec_driver_sql(
+            'CREATE TABLE incident (id INTEGER PRIMARY KEY, rule_id INTEGER REFERENCES "rule" ON DELETE CASCADE)'
+        )
+        conn.exec_driver_sql('INSERT INTO "rule" VALUES (1, 1)')
+        conn.exec_driver_sql("INSERT INTO incident VALUES (1, 1)")
+
+        with Operations.context(MigrationContext.configure(conn)):
+            migration.upgrade()
+            assert (
+                conn.exec_driver_sql('SELECT is_provisioned FROM "rule"').scalar() == 0
+            )
+            assert conn.exec_driver_sql("SELECT rule_id FROM incident").scalar() == 1
+            migration.downgrade()
+
+        assert conn.exec_driver_sql("SELECT rule_id FROM incident").scalar() == 1
+        with pytest.raises(sa.exc.IntegrityError):
+            conn.exec_driver_sql('INSERT INTO "rule" VALUES (2, 0)')
+    engine.dispose()
 
 
 def test_reads_from_json_file_path(monkeypatch, tmp_path, db_session):

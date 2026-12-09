@@ -56,6 +56,11 @@ export const CorrelationTable = ({ rules }: CorrelationTableProps) => {
               className="max-w-28 md:max-w-40 overflow-hidden overflow-ellipsis"
             >
               {context.getValue()}
+              {context.row.original.is_provisioned && (
+                <Badge color="gray" className="ml-2">
+                  Managed by Git
+                </Badge>
+              )}
             </div>
           );
         },
@@ -113,7 +118,10 @@ export const CorrelationTable = ({ rules }: CorrelationTableProps) => {
       }),
       columnHelper.display({
         id: "menu",
-        cell: (context) => <DeleteRuleCell ruleId={context.row.original.id} />,
+        cell: (context) =>
+          context.row.original.is_provisioned ? null : (
+            <DeleteRuleCell ruleId={context.row.original.id} />
+          ),
       }),
     ],
     []

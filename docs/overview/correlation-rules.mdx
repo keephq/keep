@@ -83,3 +83,37 @@ Service Issue on host1,host2
 - **Metric-based alerts**: Construct a rule to pinpoint alerts associated with specific metrics, such as high CPU usage on servers. This can be achieved by grouping alerts that share a common attribute, like a 'CPU usage' tag, ensuring you quickly identify and address performance issues.
 - **Feature-related alerts**: Establish rules to create incident by specific features or services. For instance, you can start incident based on a 'service' or 'URL' tag. This approach is particularly useful for tracking and managing alerts related to distinct functionalities or components within your application.
 - **Team-based alert management**: Implement rules to create incidents according to team responsibilities. This might involve grouping based on the systems or services a particular team oversees. Such a strategy ensures that alerts are promptly directed to the appropriate team, enhancing response times and efficiency.
+
+## Provisioning rules at startup
+
+Set `KEEP_CORRELATION_RULES` to a JSON array or the path to a mounted JSON file.
+Use the same fields as `POST /rules`. Keep validates the whole manifest before
+applying it and updates active rules by name. This runs for the default tenant
+when `PROVISION_RESOURCES` is enabled.
+
+- An unset or blank variable leaves existing rules alone.
+- Removing a rule from a valid manifest retires that managed rule. An empty
+  array retires all managed rules. Adding a retired name later creates a new
+  rule ID.
+- To manage an existing UI rule without changing its ID, set `adoptExisting`
+  to `true` for that rule. A name conflict otherwise prevents reconciliation.
+- Edit or remove managed rules in the manifest. The Rules API rejects edits
+  and deletes on active managed rules and reserves their names.
+
+Provisioning rejects CEL expressions the Correlation editor cannot parse, such
+as regex `matches()`. The `POST /rules` endpoint accepts expressions without
+checking that the editor can parse them.
+
+An invalid manifest or an unresolved rule name conflict stops the backend from
+starting. Existing correlation rules are preserved.
+
+For a rolling upgrade, enable the manifest after all backend instances run the
+new version. Give all instances the same manifest. If instances start with
+different manifests, each startup applies its own manifest, including retiring
+managed rules absent from it.
+
+When rolling back, unset the manifest and downgrade the database to the
+previous Alembic revision using the newer version before restarting the older
+backend. Downgrading preserves rule rows and incident links but removes the
+ownership flag. On re-upgrade, adopt the retained rules explicitly.
+Downgrading on SQLite requires SQLite 3.35 or later.
