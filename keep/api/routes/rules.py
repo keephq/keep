@@ -5,13 +5,18 @@ from pydantic import BaseModel
 
 import keep.api.core.db as db
 from keep.api.core.cel_to_sql.cel_ast_converter import CelToAstConverter
+from keep.api.core.cel_validation import validate_mysql_cel_length
 from keep.api.core.db import create_rule as create_rule_db
 from keep.api.core.db import delete_rule as delete_rule_db
 from keep.api.core.db import get_rule_distribution as get_rule_distribution_db
 from keep.api.core.db import get_rule_incidents_count_db
 from keep.api.core.db import get_rules as get_rules_db
 from keep.api.core.db import update_rule as update_rule_db
-from keep.api.models.db.rule import CreateIncidentOn, ResolveOn
+from keep.api.models.db.rule import (
+    MYSQL_CORRELATION_CEL_MAX_LENGTH,
+    CreateIncidentOn,
+    ResolveOn,
+)
 from keep.identitymanager.authenticatedentity import AuthenticatedEntity
 from keep.identitymanager.identitymanagerfactory import IdentityManagerFactory
 
@@ -19,22 +24,18 @@ router = APIRouter()
 
 logger = logging.getLogger(__name__)
 
-# Existing MySQL migrations store rule.definition_cel as VARCHAR(255).
-MYSQL_CEL_MAX_LENGTH = 255
-
 
 def _validate_cel_query(cel_query: str) -> None:
     if not cel_query:
         raise HTTPException(status_code=400, detail="CEL is required")
-    if (
-        db.engine.dialect.name == "mysql"
-        and isinstance(cel_query, str)
-        and len(cel_query) > MYSQL_CEL_MAX_LENGTH
-    ):
-        raise HTTPException(
-            status_code=400,
-            detail=f"CEL must be at most {MYSQL_CEL_MAX_LENGTH} characters on MySQL",
+    try:
+        validate_mysql_cel_length(
+            cel_query,
+            dialect_name=db.engine.dialect.name,
+            max_length=MYSQL_CORRELATION_CEL_MAX_LENGTH,
         )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 class RuleCreateDto(BaseModel):
