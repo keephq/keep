@@ -187,3 +187,59 @@ def test_update_rule_api(db_session, client, test_app):
         data = invalid_data_response_2.json()
         assert "detail" in data, current_step
         assert data["detail"] == invalid_data_step["error"], current_step
+
+
+@pytest.mark.parametrize("test_app", ["NO_AUTH"], indirect=True)
+@pytest.mark.parametrize("method", ["POST", "PUT"])
+@pytest.mark.parametrize(
+    "db_session, oversized_status",
+    [
+        pytest.param(None, 200, id="sqlite"),
+        pytest.param({"db": "mysql"}, 400, id="mysql", marks=pytest.mark.integration),
+    ],
+    indirect=["db_session"],
+)
+def test_rule_api_cel_storage_limit(db_session, client, method, oversized_status):
+    existing = create_rule_db(**TEST_RULE_DATA)
+    url = "/rules" if method == "POST" else f"/rules/{existing.id}"
+    headers = {"x-api-key": "some-key"}
+    cel_at_limit = 'name == "' + "é" * (255 - len('name == ""')) + '"'
+    cel_over_limit = cel_at_limit[:-1] + 'é"'
+    payload = {
+        "ruleName": "at limit",
+        "sqlQuery": TEST_RULE_DATA["definition"],
+        "celQuery": cel_at_limit,
+        "timeframeInSeconds": 600,
+        "timeUnit": "seconds",
+        "requireApprove": False,
+        "resolveOn": "never",
+        "createOn": "any",
+    }
+
+    saved = client.request(method, url, headers=headers, json=payload)
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["definition_cel"] == cel_at_limit
+
+    oversized = client.request(
+        method,
+        url,
+        headers=headers,
+        json={**payload, "ruleName": "over limit", "celQuery": cel_over_limit},
+    )
+    assert oversized.status_code == oversized_status, oversized.text
+
+    expected = {"at limit": cel_at_limit}
+    if method == "POST":
+        expected[existing.name] = existing.definition_cel
+    if oversized_status == 400:
+        assert oversized.json() == {
+            "detail": "CEL must be at most 255 characters on MySQL"
+        }
+    else:
+        if method == "PUT":
+            del expected["at limit"]
+        expected["over limit"] = cel_over_limit
+
+    listing = client.get("/rules", headers=headers)
+    assert listing.status_code == 200, listing.text
+    assert {rule["name"]: rule["definition_cel"] for rule in listing.json()} == expected

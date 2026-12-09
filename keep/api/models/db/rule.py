@@ -5,6 +5,9 @@ from uuid import UUID, uuid4
 from sqlalchemy import CheckConstraint
 from sqlmodel import JSON, Column, Field, SQLModel
 
+# Existing MySQL migrations store rule.definition_cel as VARCHAR(255).
+MYSQL_CORRELATION_CEL_MAX_LENGTH = 255
+
 # Currently a rule_definition is a list of SQL expressions
 # We use querybuilder for that
 
