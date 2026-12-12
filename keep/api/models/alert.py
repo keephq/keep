@@ -288,8 +288,9 @@ class AlertDto(BaseModel):
         # In some cases (for example PagerDuty) the assignees is list of dicts and we don't handle it atm.
         if assignees and isinstance(assignees, dict):
             dt = datetime.datetime.fromisoformat(lastReceived)
-            dt.isoformat(timespec="milliseconds").replace("+00:00", "Z")
-            assignee = assignees.get(lastReceived) or assignees.get(dt)
+            assignee = assignees.get(lastReceived) or assignees.get(
+                dt.isoformat(timespec="milliseconds").replace("+00:00", "Z")
+            )
             values["assignee"] = assignee
         values.pop("deletedAt", None)
         return values
