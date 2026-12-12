@@ -451,3 +451,173 @@ def test_get_application_based_incident_skips_deleted_incident(db_session):
         processor._get_application_based_incident(SINGLE_TENANT_UUID, application)
         is None
     )
+
+
+OTHER_TENANT_ID = "other-tenant"
+OTHER_TENANT_API_KEY = "other_tenant_api_key"
+
+
+def create_manual_service(db_session, tenant_id, id):
+    service = create_service(db_session, tenant_id, id)
+    service.is_manual = True
+    db_session.add(service)
+    db_session.commit()
+    return service.id
+
+
+def create_dependency(db_session, service_id, depends_on_service_id):
+    dependency = TopologyServiceDependency(
+        service_id=service_id,
+        depends_on_service_id=depends_on_service_id,
+        protocol="http",
+    )
+    db_session.add(dependency)
+    db_session.commit()
+    return dependency.id
+
+
+def get_dependencies(db_session):
+    """Read the stored dependencies as plain tuples, bypassing the session cache."""
+    db_session.expire_all()
+    return [
+        (d.id, d.service_id, d.depends_on_service_id, d.protocol)
+        for d in db_session.exec(select(TopologyServiceDependency)).all()
+    ]
+
+
+@pytest.fixture
+def two_tenants(db_session):
+    """Two tenants, each with two manual services, and a dependency in the first."""
+    setup_api_key(db_session, VALID_API_KEY, tenant_id=SINGLE_TENANT_UUID)
+    setup_api_key(db_session, OTHER_TENANT_API_KEY, tenant_id=OTHER_TENANT_ID)
+    own = [create_manual_service(db_session, SINGLE_TENANT_UUID, i) for i in "ab"]
+    other = [create_manual_service(db_session, OTHER_TENANT_ID, i) for i in "cd"]
+    return own, other, create_dependency(db_session, *own)
+
+
+@pytest.mark.parametrize("test_app", ["NO_AUTH"], indirect=True)
+def test_dependency_of_another_tenant_is_not_found(
+    db_session, client, test_app, two_tenants
+):
+    own, other, dependency_id = two_tenants
+    headers = {"x-api-key": OTHER_TENANT_API_KEY}
+
+    response = client.delete(f"/topology/dependency/{dependency_id}", headers=headers)
+    assert response.status_code == 404
+    assert response.json() == {"detail": "Dependency not found"}
+
+    for update in (
+        {"protocol": "changed"},
+        {"service_id": other[0], "depends_on_service_id": other[1]},
+    ):
+        response = client.put(
+            "/topology/dependency",
+            json={"id": dependency_id, **update},
+            headers=headers,
+        )
+        assert response.status_code == 404
+        assert response.json() == {"detail": "Dependency not found"}
+
+    assert get_dependencies(db_session) == [(dependency_id, *own, "http")]
+
+
+@pytest.mark.parametrize("test_app", ["NO_AUTH"], indirect=True)
+def test_dependency_cannot_reference_services_of_another_tenant(
+    db_session, client, test_app, two_tenants
+):
+    own, other, dependency_id = two_tenants
+    headers = {"x-api-key": VALID_API_KEY}
+
+    for service_id, depends_on_service_id in (
+        (own[0], other[0]),
+        (other[0], own[0]),
+        (other[0], other[1]),
+    ):
+        services = {
+            "service_id": service_id,
+            "depends_on_service_id": depends_on_service_id,
+        }
+        response = client.post("/topology/dependency", json=services, headers=headers)
+        assert response.status_code == 404
+        assert response.json() == {"detail": "Service not found"}
+
+        response = client.put(
+            "/topology/dependency",
+            json={"id": dependency_id, **services},
+            headers=headers,
+        )
+        assert response.status_code == 404
+        assert response.json() == {"detail": "Service not found"}
+
+    assert get_dependencies(db_session) == [(dependency_id, *own, "http")]
+
+
+@pytest.mark.parametrize("test_app", ["NO_AUTH"], indirect=True)
+def test_dependency_lifecycle_within_a_tenant(
+    db_session, client, test_app, two_tenants
+):
+    own, _, dependency_id = two_tenants
+    headers = {"x-api-key": VALID_API_KEY}
+
+    response = client.post(
+        "/topology/dependency",
+        json={"service_id": own[1], "depends_on_service_id": own[0]},
+        headers=headers,
+    )
+    assert response.status_code == 200
+    created_id = int(response.json()["id"])
+
+    # A partial update leaves the services as they are.
+    response = client.put(
+        "/topology/dependency",
+        json={"id": created_id, "protocol": "grpc"},
+        headers=headers,
+    )
+    assert response.status_code == 200
+    assert get_dependencies(db_session) == [
+        (dependency_id, *own, "http"),
+        (created_id, own[1], own[0], "grpc"),
+    ]
+
+    response = client.delete(f"/topology/dependency/{created_id}", headers=headers)
+    assert response.status_code == 200
+    response = client.delete(f"/topology/dependency/{created_id}", headers=headers)
+    assert response.status_code == 404
+    assert response.json() == {"detail": "Dependency not found"}
+    assert get_dependencies(db_session) == [(dependency_id, *own, "http")]
+
+
+@pytest.mark.parametrize("test_app", ["NO_AUTH"], indirect=True)
+def test_dependency_between_pulled_services_is_still_rejected(
+    db_session, client, test_app, two_tenants
+):
+    own, _, _ = two_tenants
+    pulled = create_service(db_session, SINGLE_TENANT_UUID, "pulled").id
+    dependency_id = create_dependency(db_session, pulled, own[0])
+    headers = {"x-api-key": VALID_API_KEY}
+
+    response = client.post(
+        "/topology/dependency",
+        json={"service_id": pulled, "depends_on_service_id": own[0]},
+        headers=headers,
+    )
+    assert response.status_code == 404
+    assert "pulled services" in response.json()["detail"]
+
+    response = client.delete(f"/topology/dependency/{dependency_id}", headers=headers)
+    assert response.status_code == 404
+    assert (dependency_id, pulled, own[0], "http") in get_dependencies(db_session)
+
+
+def test_import_rejects_dependency_on_another_tenants_service(db_session, two_tenants):
+    own, _, dependency_id = two_tenants
+    topology_data = {
+        "services": [{"id": 100, "service": "imported", "display_name": "Imported"}],
+        "applications": [],
+        "dependencies": [{"service_id": 100, "depends_on_service_id": own[0]}],
+    }
+
+    with pytest.raises(ServiceNotFoundException):
+        TopologiesService.import_to_db(topology_data, db_session, OTHER_TENANT_ID)
+
+    assert get_dependencies(db_session) == [(dependency_id, *own, "http")]
