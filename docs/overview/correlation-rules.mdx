@@ -83,3 +83,38 @@ Service Issue on host1,host2
 - **Metric-based alerts**: Construct a rule to pinpoint alerts associated with specific metrics, such as high CPU usage on servers. This can be achieved by grouping alerts that share a common attribute, like a 'CPU usage' tag, ensuring you quickly identify and address performance issues.
 - **Feature-related alerts**: Establish rules to create incident by specific features or services. For instance, you can start incident based on a 'service' or 'URL' tag. This approach is particularly useful for tracking and managing alerts related to distinct functionalities or components within your application.
 - **Team-based alert management**: Implement rules to create incidents according to team responsibilities. This might involve grouping based on the systems or services a particular team oversees. Such a strategy ensures that alerts are promptly directed to the appropriate team, enhancing response times and efficiency.
+
+## Provisioning rules at startup
+
+Set `KEEP_CORRELATION_RULES` to a JSON array or the path to a mounted JSON file.
+Use the same fields as `POST /rules`. Keep validates the whole manifest before
+applying it and updates active rules by name. This runs for the default tenant
+when `PROVISION_RESOURCES` is enabled.
+
+- An unset or blank variable leaves existing rules alone.
+- Removing a rule from a valid manifest retires that managed rule. An empty
+  array retires all managed rules. Adding a retired name later creates a new
+  rule ID.
+- To manage an existing UI rule without changing its ID, set `adoptExisting`
+  to `true` for that rule. A name conflict otherwise prevents reconciliation.
+- Edit or remove managed rules in the manifest. The Rules API rejects edits
+  and deletes on active managed rules and reserves their names.
+
+Provisioning rejects CEL expressions the Correlation editor cannot parse, such
+as regex `matches()`. The `POST /rules` endpoint accepts expressions without
+checking that the editor can parse them.
+
+An invalid manifest stops the backend from starting. If the manifest or the
+database contains conflicting rule names, Keep logs the conflict and starts the
+API. The entire reconciliation is skipped, including unrelated changes in the
+same manifest.
+
+Use the same manifest across backend instances. A backend uses its own manifest
+at startup and retires managed rules that are absent from it. During a rolling
+upgrade or an image rollback, older backends can still edit and delete managed
+rules. When the newer version starts with the same manifest, it restores edited
+or soft-deleted rules by ID. If an older backend created a conflicting rule
+name, resolve the conflict before retrying provisioning.
+
+Ownership is stored in the existing tenant configuration. An image rollback to
+the previous version can use the same database and startup settings.
