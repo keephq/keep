@@ -1480,10 +1480,11 @@ def add_alert_comment(
         user_id=authenticated_entity.email,
     )
     session.add(alert_comment)
-    session.commit()
-    session.refresh(alert_comment)
+    # flush so defaults (id, created_at) are populated before the DTO is built
+    session.flush()
 
-    # dual-write an audit echo so the alert timeline reflects the comment
+    # dual-write an audit echo so the alert timeline reflects the comment;
+    # the comment row and the echo are committed in a single transaction
     add_audit(
         tenant_id,
         fingerprint,
@@ -1494,6 +1495,7 @@ def add_alert_comment(
         commit=False,
     )
     session.commit()
+    session.refresh(alert_comment)
 
     if pusher_client:
         pusher_client.trigger(
@@ -1554,10 +1556,11 @@ def edit_alert_comment(
     session.add(alert_comment)
     alert_comment.comment = text
     alert_comment.edited_at = datetime.utcnow()
-    session.commit()
-    session.refresh(alert_comment)
+    # flush so the UPDATE is emitted within the same transaction as the echo
+    session.flush()
 
-    # dual-write an audit echo so the alert timeline reflects the edit
+    # dual-write an audit echo so the alert timeline reflects the edit;
+    # the comment row and the echo are committed in a single transaction
     add_audit(
         tenant_id,
         fingerprint,
@@ -1568,6 +1571,7 @@ def edit_alert_comment(
         commit=False,
     )
     session.commit()
+    session.refresh(alert_comment)
 
     if pusher_client:
         pusher_client.trigger(
@@ -1617,9 +1621,11 @@ def delete_alert_comment(
         )
 
     session.delete(alert_comment)
-    session.commit()
+    # flush so the DELETE is emitted within the same transaction as the echo
+    session.flush()
 
-    # dual-write an audit echo so the alert timeline reflects the deletion
+    # dual-write an audit echo so the alert timeline reflects the deletion;
+    # the comment row and the echo are committed in a single transaction
     add_audit(
         tenant_id,
         fingerprint,
