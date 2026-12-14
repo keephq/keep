@@ -51,6 +51,15 @@ Check the following workflow examples:
 This provider pulls [topology](/overview/servicetopology) to Keep. It could be used in [correlations](/overview/correlation-topology)
 and [mapping](/overview/enrichment/mapping#mapping-with-topology-data), and as a context
 for [alerts](/alerts/sidebar#7-alert-topology-view) and [incidents](/overview#17-incident-topology).
+
+## Provider Methods
+The provider exposes the following [Provider Methods](/providers/provider-methods#via-ai-assistant). They are available in the [AI Assistant](/overview/ai-incident-assistant).
+
+- **list_datasources** List Grafana datasource names, UIDs, and types. Use a datasource UID with query_datasource. (view, scopes: no additional scopes)
+
+- **query_datasource** Run a query against a Grafana datasource. Use list_datasources to find its UID. For Prometheus-compatible datasources provide expr; for SQL datasources provide raw_sql. Use query for datasource-specific query fields when needed. (view, scopes: no additional scopes)
+
+
 ## Connecting via Webhook (omnidirectional)
 This provider supports webhooks.
 
