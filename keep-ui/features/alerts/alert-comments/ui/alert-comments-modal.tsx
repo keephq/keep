@@ -3,7 +3,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Button } from "@tremor/react";
 import TimeAgo from "react-timeago";
-import { AlertDto, useAlerts } from "@/entities/alerts/model";
+import { AlertDto, CommentMentionDto, useAlerts } from "@/entities/alerts/model";
 import Modal from "@/components/ui/Modal";
 import { useApi } from "@/shared/lib/hooks/useApi";
 import { showErrorToast } from "@/shared/ui";
@@ -19,7 +19,7 @@ interface AlertComment {
   action: string;
   user_id: string;
   description: string;
-  mentions: string[];
+  mentions?: CommentMentionDto[] | null;
 }
 
 interface AlertCommentsModalProps {
