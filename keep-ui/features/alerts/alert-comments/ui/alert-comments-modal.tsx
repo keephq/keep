@@ -3,9 +3,10 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Button } from "@tremor/react";
 import TimeAgo from "react-timeago";
-import { AlertDto, CommentMentionDto, useAlerts } from "@/entities/alerts/model";
+import { AlertDto, useAlerts } from "@/entities/alerts/model";
 import Modal from "@/components/ui/Modal";
 import { useApi } from "@/shared/lib/hooks/useApi";
+import { useHydratedSession as useSession } from "@/shared/lib/hooks/useHydratedSession";
 import { showErrorToast } from "@/shared/ui";
 
 // Matches the audit entries written by the legacy "note" flow.
@@ -19,12 +20,12 @@ const toUtcDate = (timestamp: string) =>
 
 interface AlertComment {
   id: string;
-  timestamp: string;
   fingerprint: string;
-  action: string;
   user_id: string;
-  description: string;
-  mentions?: CommentMentionDto[] | null;
+  comment: string;
+  created_at: string;
+  edited_at: string | null;
+  edited: boolean;
 }
 
 interface AlertCommentsModalProps {
@@ -37,11 +38,16 @@ export const AlertCommentsModal = ({
   alert,
 }: AlertCommentsModalProps) => {
   const api = useApi();
+  const { data: session } = useSession();
   const { alertsMutator } = useAlerts();
   const [comments, setComments] = useState<AlertComment[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [commentText, setCommentText] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editDraft, setEditDraft] = useState("");
+  const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
+  const [isDeleting, setIsDeleting] = useState(false);
   const feedBottomRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -84,6 +90,59 @@ export const AlertCommentsModal = ({
 
   // if this modal should not be open, do nothing
   if (!alert) return null;
+
+  const canEditComment = (comment: AlertComment) =>
+    comment.user_id === session?.user?.email || session?.userRole === "admin";
+
+  const startEdit = (comment: AlertComment) => {
+    setPendingDeleteId(null);
+    setEditingId(comment.id);
+    setEditDraft(comment.comment);
+  };
+
+  const cancelEdit = () => {
+    setEditingId(null);
+    setEditDraft("");
+  };
+
+  const handleSaveEdit = async (comment: AlertComment) => {
+    if (!editDraft.trim()) {
+      return;
+    }
+    try {
+      const updated = await api.patch<AlertComment>(
+        `/alerts/${encodeURIComponent(alert.fingerprint)}/comments/${comment.id}`,
+        { comment: editDraft }
+      );
+      setComments((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
+      cancelEdit();
+    } catch (error) {
+      // Keep the row in edit mode with the draft so the user can retry.
+      showErrorToast(error);
+    }
+  };
+
+  const requestDelete = (comment: AlertComment) => {
+    cancelEdit();
+    setPendingDeleteId(comment.id);
+  };
+
+  const handleDelete = async (comment: AlertComment) => {
+    setIsDeleting(true);
+    try {
+      await api.delete(
+        `/alerts/${encodeURIComponent(alert.fingerprint)}/comments/${comment.id}`
+      );
+      setComments((prev) => prev.filter((c) => c.id !== comment.id));
+      setPendingDeleteId(null);
+      // comments_count in the alerts table may change after a deletion.
+      alertsMutator();
+    } catch (error) {
+      showErrorToast(error);
+    } finally {
+      setIsDeleting(false);
+    }
+  };
 
   const handleSubmit = async () => {
     const trimmedComment = commentText.trim();
@@ -137,29 +196,126 @@ export const AlertCommentsModal = ({
         ) : comments.length === 0 ? (
           <p className="text-sm text-gray-500">No comments yet</p>
         ) : (
-          comments.map((comment) => (
-            <div
-              key={comment.id}
-              className="border-b border-gray-200 pb-2 last:border-b-0"
-              data-testid="comment-row"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-sm font-medium text-gray-900">
-                  {comment.user_id}
-                </span>
-                <TimeAgo
-                  date={toUtcDate(comment.timestamp)}
-                  title={toUtcDate(comment.timestamp).toISOString()}
-                  live={false}
-                  className="text-xs text-gray-500"
-                />
+          comments.map((comment) => {
+            const isEditing = editingId === comment.id;
+            const isPendingDelete = pendingDeleteId === comment.id;
+            return (
+              <div
+                key={comment.id}
+                className="border-b border-gray-200 pb-2 last:border-b-0"
+                data-testid="comment-row"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-sm font-medium text-gray-900">
+                    {comment.user_id}
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <TimeAgo
+                      date={toUtcDate(comment.created_at)}
+                      title={toUtcDate(comment.created_at).toISOString()}
+                      live={false}
+                      className="text-xs text-gray-500"
+                    />
+                    {comment.edited && (
+                      <span
+                        className="text-xs text-gray-400"
+                        data-testid="comment-edited-marker"
+                      >
+                        (edited)
+                      </span>
+                    )}
+                    {canEditComment(comment) && !isEditing && (
+                      <span className="flex items-center gap-2">
+                        {isPendingDelete ? (
+                          <>
+                            <button
+                              onClick={() => handleDelete(comment)}
+                              disabled={isDeleting}
+                              className="text-xs text-gray-500 hover:text-red-500 disabled:opacity-50"
+                              data-testid="confirm-delete-comment"
+                            >
+                              Confirm delete?
+                            </button>
+                            <button
+                              onClick={() => setPendingDeleteId(null)}
+                              className="text-xs text-gray-500 hover:text-orange-500"
+                              data-testid="cancel-delete-comment"
+                            >
+                              Cancel
+                            </button>
+                          </>
+                        ) : (
+                          <>
+                            {editingId === null && (
+                              <button
+                                onClick={() => startEdit(comment)}
+                                className="text-xs text-gray-500 hover:text-orange-500"
+                                data-testid="edit-comment"
+                              >
+                                Edit
+                              </button>
+                            )}
+                            {pendingDeleteId === null && (
+                              <button
+                                onClick={() => requestDelete(comment)}
+                                className="text-xs text-gray-500 hover:text-red-500"
+                                data-testid="delete-comment"
+                              >
+                                Delete
+                              </button>
+                            )}
+                          </>
+                        )}
+                      </span>
+                    )}
+                  </div>
+                </div>
+                {isEditing ? (
+                  <div className="mt-1">
+                    <textarea
+                      className="w-full border border-gray-200 rounded-lg p-2 text-sm focus:outline-none focus:border-orange-300 focus:ring-1 focus:ring-orange-300"
+                      rows={3}
+                      value={editDraft}
+                      onChange={(event) => setEditDraft(event.target.value)}
+                      onKeyDown={(event) => {
+                        if (event.key === "Escape") {
+                          event.preventDefault();
+                          event.stopPropagation();
+                          cancelEdit();
+                        }
+                      }}
+                      data-testid="edit-comment-input"
+                    />
+                    <div className="mt-2 flex justify-end gap-2">
+                      <Button
+                        onClick={cancelEdit}
+                        variant="secondary"
+                        color="orange"
+                        size="sm"
+                        data-testid="cancel-comment-edit"
+                      >
+                        Cancel
+                      </Button>
+                      <Button
+                        onClick={() => handleSaveEdit(comment)}
+                        color="orange"
+                        size="sm"
+                        disabled={!editDraft.trim()}
+                        data-testid="save-comment-edit"
+                      >
+                        Save
+                      </Button>
+                    </div>
+                  </div>
+                ) : (
+                  // Render as a plain string so comment text is never interpreted as HTML
+                  <p className="text-sm text-gray-700 whitespace-pre-wrap">
+                    {comment.comment.replace(LEGACY_COMMENT_PREFIX, "")}
+                  </p>
+                )}
               </div>
-              {/* Render as a plain string so comment text is never interpreted as HTML */}
-              <p className="text-sm text-gray-700 whitespace-pre-wrap">
-                {comment.description.replace(LEGACY_COMMENT_PREFIX, "")}
-              </p>
-            </div>
-          ))
+            );
+          })
         )}
         <div ref={feedBottomRef} />
       </div>
