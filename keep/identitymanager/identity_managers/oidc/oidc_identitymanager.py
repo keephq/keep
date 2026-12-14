@@ -127,11 +127,6 @@ class OidcIdentityManager(BaseIdentityManager):
         self.logger.info("create_role called but management functions are disabled")
         return ""
 
-    def get_roles(self) -> list[Role]:
-        """Get all roles from the OIDC provider - disabled"""
-        self.logger.info("get_roles called but management functions are disabled")
-        return []
-
     def delete_role(self, role_id: str) -> None:
         """Delete a role from the OIDC provider - disabled"""
         self.logger.info("delete_role called but management functions are disabled")
