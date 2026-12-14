@@ -338,3 +338,20 @@ def test_oidc_missing_env_raises(db_session, client, test_app, monkeypatch):
     with pytest.raises(Exception, match="KEEP_OIDC_ISSUER"):
         _get_verifier()
     module._jwks_clients.clear()
+
+
+@pytest.mark.parametrize("test_app", [OIDC_ENV], indirect=True)
+def test_oidc_get_users_lists_provisioned_users(
+    db_session, client, test_app, monkeypatch
+):
+    """GET /auth/users lists users provisioned on OIDC sign-in"""
+    private_pem, public_pem = generate_test_keys()
+    _patch_jwks_client(monkeypatch, public_pem)
+
+    token = _make_token(private_pem, groups=["keep-admins"])
+    response = client.get("/auth/users", headers={"Authorization": f"Bearer {token}"})
+
+    assert response.status_code == 200
+    users = {user["email"]: user for user in response.json()}
+    assert users["user@keep.local"]["name"] == "user@keep.local"
+    assert users["user@keep.local"]["role"] == "admin"

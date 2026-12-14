@@ -1,5 +1,6 @@
 import os
 
+from keep.api.core.db import get_users as get_users_from_db
 from keep.api.models.user import Group, Role, User
 from keep.contextmanager.contextmanager import ContextManager
 from keep.identitymanager.authenticatedentity import AuthenticatedEntity
@@ -68,9 +69,17 @@ class OidcIdentityManager(BaseIdentityManager):
         return self.oidc_issuer
 
     def get_users(self) -> list[User]:
-        """Get all users from the OIDC provider - disabled"""
-        self.logger.info("get_users called but management functions are disabled")
-        return []
+        """Get the users provisioned in Keep's database on OIDC sign-in"""
+        return [
+            User(
+                email=user.username,
+                name=user.username,
+                role=user.role,
+                last_login=str(user.last_sign_in) if user.last_sign_in else None,
+                created_at=str(user.created_at),
+            )
+            for user in get_users_from_db(self.tenant_id)
+        ]
 
     def create_user(
         self,
