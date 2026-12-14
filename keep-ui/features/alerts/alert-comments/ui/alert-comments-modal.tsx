@@ -12,6 +12,11 @@ import { showErrorToast } from "@/shared/ui";
 // Only display is stripped; new comments are stored as pure text.
 const LEGACY_COMMENT_PREFIX = /^Comment added by .+ - /;
 
+// Backend timestamps are naive UTC (no timezone designator); without a Z
+// suffix the browser parses them as local time and relative dates skew.
+const toUtcDate = (timestamp: string) =>
+  new Date(/[zZ]$|[+-]\d{2}:?\d{2}$/.test(timestamp) ? timestamp : `${timestamp}Z`);
+
 interface AlertComment {
   id: string;
   timestamp: string;
@@ -143,8 +148,8 @@ export const AlertCommentsModal = ({
                   {comment.user_id}
                 </span>
                 <TimeAgo
-                  date={comment.timestamp}
-                  title={new Date(comment.timestamp).toISOString()}
+                  date={toUtcDate(comment.timestamp)}
+                  title={toUtcDate(comment.timestamp).toISOString()}
                   live={false}
                   className="text-xs text-gray-500"
                 />
