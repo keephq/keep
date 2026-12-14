@@ -209,8 +209,12 @@ def convert_db_alerts_to_dto_alerts(
                 tenant_id = (
                     first.tenant_id if isinstance(first, Alert) else first[0].tenant_id
                 )
+                if isinstance(first, Alert):
+                    fingerprints = [alert.fingerprint for alert in alerts]
+                else:
+                    fingerprints = [alert[0].fingerprint for alert in alerts]
                 comments_count_by_fingerprint = get_alert_comments_count_by_fingerprint(
-                    tenant_id
+                    tenant_id, fingerprints
                 )
             # enrich the alerts with the enrichment data
             for _object in alerts:
@@ -272,8 +276,9 @@ def convert_db_alerts_to_dto_alerts(
                 # always update provider id and type to the new values
                 alert_dto.providerId = alert.provider_id
                 alert_dto.providerType = alert.provider_type
-                alert_dto.comments_count = comments_count_by_fingerprint.get(
-                    alert_dto.fingerprint, 0
-                )
+                if with_comments_count:
+                    alert_dto.comments_count = comments_count_by_fingerprint.get(
+                        alert_dto.fingerprint, 0
+                    )
                 alerts_dto.append(alert_dto)
     return alerts_dto

@@ -3784,11 +3784,16 @@ def get_alert_audit(
     return result
 
 
-def get_alert_comments_count_by_fingerprint(tenant_id: str) -> dict[str, int]:
+def get_alert_comments_count_by_fingerprint(
+    tenant_id: str, fingerprints: List[str]
+) -> dict[str, int]:
+    if not fingerprints:
+        return {}
     with Session(engine) as session:
         rows = session.execute(
             select(AlertAudit.fingerprint, func.count())
             .where(AlertAudit.tenant_id == tenant_id)
+            .where(AlertAudit.fingerprint.in_(fingerprints))
             .where(AlertAudit.action == ActionType.COMMENT.value)
             .group_by(AlertAudit.fingerprint)
         ).all()
