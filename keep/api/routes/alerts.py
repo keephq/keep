@@ -1549,6 +1549,9 @@ def edit_alert_comment(
             status_code=400, detail="Comment must be between 1 and 4096 characters"
         )
 
+    # the comment was loaded in its own session and is detached here;
+    # reattach it to the request session so the update is persisted
+    session.add(alert_comment)
     alert_comment.comment = text
     alert_comment.edited_at = datetime.utcnow()
     session.commit()
