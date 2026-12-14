@@ -313,7 +313,7 @@ def get_timeouted_workflow_exections():
             )
             timeouted_workflows = result.all()
         except Exception as e:
-            logger.exception("Failed to get timeouted workflows: ", e)
+            logger.exception("Failed to get timeouted workflows: %s", e)
 
         logger.debug(f"Found {len(timeouted_workflows)} timeouted workflows")
         return timeouted_workflows
