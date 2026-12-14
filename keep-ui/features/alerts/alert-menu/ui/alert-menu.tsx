@@ -10,6 +10,7 @@ import {
 import {
   ChevronDoubleRightIcon,
   ArchiveBoxIcon,
+  ChatBubbleLeftEllipsisIcon,
   PlusIcon,
   UserPlusIcon,
   PlayIcon,
@@ -51,6 +52,7 @@ import { useConfig } from "@/utils/hooks/useConfig";
 interface Props {
   alert: AlertDto;
   setNoteModalAlert?: (alert: AlertDto) => void;
+  setCommentsModalAlert?: (alert: AlertDto) => void;
   setTicketModalAlert?: (alert: AlertDto) => void;
   setRunWorkflowModalAlert?: (alert: AlertDto) => void;
   setDismissModalAlert?: (alert: AlertDto[]) => void;
@@ -74,6 +76,7 @@ interface MenuItem {
 export function AlertMenu({
   alert,
   setNoteModalAlert,
+  setCommentsModalAlert,
   setTicketModalAlert,
   setRunWorkflowModalAlert,
   setDismissModalAlert,
@@ -364,6 +367,30 @@ export function AlertMenu({
           )}
         />
       )}
+      {setCommentsModalAlert && (
+        <Button
+          variant="light"
+          onClick={(e) => {
+            e.stopPropagation();
+            setCommentsModalAlert(alert);
+          }}
+          className={actionIconButtonClassName}
+          tooltip={`Comments${
+            alert.comments_count && alert.comments_count > 0
+              ? ` (${alert.comments_count})`
+              : ""
+          }`}
+          icon={() => (
+            <ChatBubbleLeftEllipsisIcon
+              className={`w-4 h-4 ${
+                alert.comments_count && alert.comments_count > 0
+                  ? "text-green-500"
+                  : "text-gray-400"
+              }`}
+            />
+          )}
+        />
+      )}
       {relevantWorkflowExecution && (
         <Button
           variant="light"
@@ -505,6 +532,12 @@ export function AlertMenu({
         label: "View Alert",
         onClick: openAlertPayloadModal,
       },
+      {
+        icon: ChatBubbleLeftEllipsisIcon,
+        label: "View Comments",
+        onClick: () => setCommentsModalAlert?.(alert),
+        show: !!setCommentsModalAlert,
+      },
       ...(provider?.methods?.map((method) => ({
         icon: (props: any) => (
           <DynamicImageProviderIcon
@@ -544,6 +577,7 @@ export function AlertMenu({
       alert,
       onDismiss,
       setIsIncidentSelectorOpen,
+      setCommentsModalAlert,
       setRunWorkflowModalAlert,
       router,
       presetName,
