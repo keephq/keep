@@ -114,7 +114,8 @@ class AlertDto(BaseModel):
         None  # The time the alert started - e.g. if alert triggered multiple times, it will be the time of the first trigger (calculated on querying)
     )
     isNoisy: bool = False  # Whether the alert is noisy
-    comments_count: int = 0  # number of COMMENT audit entries for this fingerprint
+    # number of comments for this fingerprint (alertcomment table)
+    comments_count: int = 0
 
     enriched_fields: list = []
     incident: str | None = None
