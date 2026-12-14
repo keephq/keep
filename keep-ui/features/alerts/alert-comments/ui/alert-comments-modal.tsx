@@ -6,6 +6,8 @@ import TimeAgo from "react-timeago";
 import { AlertDto, useAlerts } from "@/entities/alerts/model";
 import Modal from "@/components/ui/Modal";
 import { useApi } from "@/shared/lib/hooks/useApi";
+import { useConfig } from "@/utils/hooks/useConfig";
+import { AuthType } from "@/utils/authenticationType";
 import { useHydratedSession as useSession } from "@/shared/lib/hooks/useHydratedSession";
 import { showErrorToast } from "@/shared/ui";
 
@@ -39,6 +41,10 @@ export const AlertCommentsModal = ({
 }: AlertCommentsModalProps) => {
   const api = useApi();
   const { data: session } = useSession();
+  const { data: configData } = useConfig();
+  // In NO_AUTH mode the backend grants the admin role to the session, so it
+  // may edit and delete any comment.
+  const isNoAuthMode = (configData?.AUTH_TYPE as AuthType) === AuthType.NOAUTH;
   const { alertsMutator } = useAlerts();
   const [comments, setComments] = useState<AlertComment[]>([]);
   const [isLoading, setIsLoading] = useState(false);
@@ -92,7 +98,13 @@ export const AlertCommentsModal = ({
   if (!alert) return null;
 
   const canEditComment = (comment: AlertComment) =>
-    comment.user_id === session?.user?.email || session?.userRole === "admin";
+    comment.user_id === session?.user?.email ||
+    session?.userRole === "admin" ||
+    // In NO_AUTH mode the session email ("keep") never matches the bearer
+    // identity stored on comments ("keep-user-for-no-auth-purposes"), so the
+    // comment author check above cannot fire; the backend treats NO_AUTH as
+    // admin, mirror that here.
+    isNoAuthMode;
 
   const startEdit = (comment: AlertComment) => {
     setPendingDeleteId(null);

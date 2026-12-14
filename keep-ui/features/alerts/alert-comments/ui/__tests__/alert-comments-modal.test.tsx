@@ -9,6 +9,8 @@ import {
 import { AlertCommentsModal } from "../alert-comments-modal";
 import { useApi } from "@/shared/lib/hooks/useApi";
 import { useSession } from "next-auth/react";
+import { useConfig } from "@/utils/hooks/useConfig";
+import { AuthType } from "@/utils/authenticationType";
 import { useAlerts, type AlertDto } from "@/entities/alerts/model";
 
 jest.mock("@/entities/alerts/model", () => ({
@@ -19,6 +21,12 @@ jest.mock("@/entities/alerts/model", () => ({
 // overrides it with a controllable mock so tests can vary email and role.
 jest.mock("next-auth/react", () => ({
   useSession: jest.fn(),
+}));
+
+// The global useConfig mock (jest.setup.ts) returns an empty config; this file
+// overrides it so tests can vary AUTH_TYPE (e.g. NO_AUTH mode).
+jest.mock("@/utils/hooks/useConfig", () => ({
+  useConfig: jest.fn(),
 }));
 
 // jsdom does not implement scrollIntoView (used by the auto-scroll effect).
@@ -76,6 +84,7 @@ describe("AlertCommentsModal", () => {
     (useAlerts as jest.Mock).mockReturnValue({
       alertsMutator: alertsMutatorMock,
     });
+    (useConfig as jest.Mock).mockReturnValue({ data: {} });
     mockSession();
   });
 
@@ -163,6 +172,30 @@ describe("AlertCommentsModal", () => {
       commentFixture({
         id: "comment-2",
         user_id: "bob@example.com",
+        comment: "From Bob",
+      }),
+    ]);
+
+    renderModal();
+
+    expect(await screen.findByText("From Bob")).toBeInTheDocument();
+
+    expect(screen.getByTestId("edit-comment")).toBeInTheDocument();
+    expect(screen.getByTestId("delete-comment")).toBeInTheDocument();
+  });
+
+  it("shows Edit and Delete in NO_AUTH mode even though the identities differ", async () => {
+    // In NO_AUTH the session email is "keep" while comments carry the bearer
+    // identity ("keep-user-for-no-auth-purposes"), and the session role is
+    // "user"; only the explicit NO_AUTH check makes the controls appear.
+    (useConfig as jest.Mock).mockReturnValue({
+      data: { AUTH_TYPE: AuthType.NOAUTH },
+    });
+    mockSession({ email: "keep", userRole: "user" });
+    getApiMock().get.mockResolvedValueOnce([
+      commentFixture({
+        id: "comment-2",
+        user_id: "keep-user-for-no-auth-purposes",
         comment: "From Bob",
       }),
     ]);
