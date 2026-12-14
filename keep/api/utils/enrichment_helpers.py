@@ -5,7 +5,10 @@ from typing import Optional
 from opentelemetry import trace
 from sqlmodel import Session
 
-from keep.api.core.db import existed_or_new_session
+from keep.api.core.db import (
+    existed_or_new_session,
+    get_alert_comments_count_by_fingerprint,
+)
 from keep.api.models.alert import (
     AlertDto,
     AlertStatus,
@@ -184,6 +187,7 @@ def convert_db_alerts_to_dto_alerts(
     alerts: list[Alert | tuple[Alert, LastAlertToIncident]],
     with_incidents: bool = False,
     with_alert_instance_enrichment: bool = False,
+    with_comments_count: bool = False,
     session: Optional[Session] = None,
 ) -> list[AlertDto | AlertWithIncidentLinkMetadataDto]:
     """
@@ -199,6 +203,15 @@ def convert_db_alerts_to_dto_alerts(
     with existed_or_new_session(session) as session:
         alerts_dto = []
         with tracer.start_as_current_span("alerts_enrichment"):
+            comments_count_by_fingerprint: dict[str, int] = {}
+            if with_comments_count and alerts:
+                first = alerts[0]
+                tenant_id = (
+                    first.tenant_id if isinstance(first, Alert) else first[0].tenant_id
+                )
+                comments_count_by_fingerprint = get_alert_comments_count_by_fingerprint(
+                    tenant_id
+                )
             # enrich the alerts with the enrichment data
             for _object in alerts:
 
@@ -259,5 +272,8 @@ def convert_db_alerts_to_dto_alerts(
                 # always update provider id and type to the new values
                 alert_dto.providerId = alert.provider_id
                 alert_dto.providerType = alert.provider_type
+                alert_dto.comments_count = comments_count_by_fingerprint.get(
+                    alert_dto.fingerprint, 0
+                )
                 alerts_dto.append(alert_dto)
     return alerts_dto

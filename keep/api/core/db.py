@@ -3784,6 +3784,17 @@ def get_alert_audit(
     return result
 
 
+def get_alert_comments_count_by_fingerprint(tenant_id: str) -> dict[str, int]:
+    with Session(engine) as session:
+        rows = session.execute(
+            select(AlertAudit.fingerprint, func.count())
+            .where(AlertAudit.tenant_id == tenant_id)
+            .where(AlertAudit.action == ActionType.COMMENT.value)
+            .group_by(AlertAudit.fingerprint)
+        ).all()
+    return {fingerprint: count for fingerprint, count in rows}
+
+
 def get_incidents_meta_for_tenant(tenant_id: str) -> dict:
     with Session(engine) as session:
 

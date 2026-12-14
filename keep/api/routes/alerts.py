@@ -231,7 +231,7 @@ def query_alerts(
 
     db_alerts = enrich_alerts_with_incidents(tenant_id, db_alerts)
     enriched_alerts_dto = convert_db_alerts_to_dto_alerts(
-        db_alerts, with_incidents=True
+        db_alerts, with_incidents=True, with_comments_count=True
     )
     logger.info(
         "Fetched alerts from DB",
@@ -268,7 +268,9 @@ def get_all_alerts(
         },
     )
     db_alerts = get_last_alerts(tenant_id=tenant_id, limit=limit)
-    enriched_alerts_dto = convert_db_alerts_to_dto_alerts(db_alerts)
+    enriched_alerts_dto = convert_db_alerts_to_dto_alerts(
+        db_alerts, with_comments_count=True
+    )
     logger.info(
         "Fetched alerts from DB",
         extra={
@@ -297,7 +299,9 @@ def get_alerts_by_fingerprints_batch(
 
     db_alerts = get_alerts_by_ids(tenant_id, alert_ids)
     db_alerts = enrich_alerts_with_incidents(tenant_id, db_alerts)
-    return convert_db_alerts_to_dto_alerts(db_alerts, with_incidents=True)
+    return convert_db_alerts_to_dto_alerts(
+        db_alerts, with_incidents=True, with_comments_count=True
+    )
 
 
 @router.get("/{fingerprint}/history", description="Get alert history")
