@@ -355,6 +355,35 @@ describe("AlertCommentsModal", () => {
     expect(alertsMutatorMock).toHaveBeenCalled();
   });
 
+  it("resets the delete confirmation state when the modal closes and reopens", async () => {
+    const apiMock = getApiMock();
+    apiMock.get.mockResolvedValue([commentFixture()]);
+
+    const { rerender } = render(
+      <AlertCommentsModal alert={alertFixture} handleClose={handleCloseMock} />
+    );
+
+    await screen.findByText("First comment");
+
+    // Enter the two-step delete confirmation.
+    fireEvent.click(screen.getByTestId("delete-comment"));
+    expect(screen.getByTestId("confirm-delete-comment")).toBeInTheDocument();
+
+    // Close the modal and reopen the same alert.
+    rerender(<AlertCommentsModal alert={null} handleClose={handleCloseMock} />);
+    rerender(
+      <AlertCommentsModal alert={alertFixture} handleClose={handleCloseMock} />
+    );
+
+    // The stale "Confirm delete?" state must not be resurrected.
+    await screen.findByText("First comment");
+    expect(
+      screen.queryByTestId("confirm-delete-comment")
+    ).not.toBeInTheDocument();
+    expect(screen.getByTestId("delete-comment")).toBeInTheDocument();
+    expect(apiMock.delete).not.toHaveBeenCalled();
+  });
+
   it("submits the comment and refreshes alerts on success", async () => {
     const apiMock = getApiMock();
     apiMock.get.mockResolvedValueOnce([]);

@@ -60,6 +60,11 @@ export const AlertCommentsModal = ({
     if (!alert) {
       setComments([]);
       setCommentText("");
+      // Clear transient edit/delete state so reopening the same alert does not
+      // resurrect a stale edit draft or "Confirm delete?" confirmation.
+      setEditingId(null);
+      setEditDraft("");
+      setPendingDeleteId(null);
       return;
     }
     let isStale = false;
