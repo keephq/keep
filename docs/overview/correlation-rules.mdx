@@ -86,35 +86,60 @@ Service Issue on host1,host2
 
 ## Provisioning rules at startup
 
-Set `KEEP_CORRELATION_RULES` to a JSON array or the path to a mounted JSON file.
-Use the same fields as `POST /rules`. Keep validates the whole manifest before
-applying it and updates active rules by name. This runs for the default tenant
-when `PROVISION_RESOURCES` is enabled.
+Provisioning runs for the default tenant when `PROVISION_RESOURCES` is enabled.
+Set `KEEP_CORRELATIONS_DIRECTORY` to a directory with one rule per YAML
+file. Keep reads `.yaml` and `.yml` files directly in that directory.
 
-- An unset or blank variable leaves existing rules alone.
-- Removing a rule from a valid manifest retires that managed rule. An empty
-  array retires all managed rules. Adding a retired name later creates a new
-  rule ID.
-- To manage an existing UI rule without changing its ID, set `adoptExisting`
-  to `true` for that rule. A name conflict otherwise prevents reconciliation.
-- Edit or remove managed rules in the manifest. The Rules API rejects edits
-  and deletes on active managed rules and reserves their names.
+With Helm, mount the rule files from a ConfigMap as a read-only directory on
+the backend. Roll the backend when the ConfigMap changes so Keep applies the
+new files at startup.
+
+Example directory structure:
+
+```text
+/etc/keep/correlations/
+├── database-outages.yaml
+└── network-maintenance.yaml
+```
+
+Use the rule fields from `POST /rules` in each YAML file:
+
+```yaml
+ruleName: Database outages
+sqlQuery:
+  sql: "service = :service"
+  params:
+    service: database
+celQuery: 'service == "database"'
+timeframeInSeconds: 1800
+timeUnit: minutes
+groupingCriteria:
+  - service
+resolveOn: all_resolved
+```
+
+Keep reconciles the directory whenever the backend starts:
+
+- Keep logs and skips unreadable files and files with invalid YAML,
+  duplicate keys, invalid rule values, or ownership conflicts. The last saved
+  rule for that filename keeps running, and valid sibling files still apply.
+  SQL parameter values must be JSON-compatible.
+- Removing a file retires the rule it managed. An empty directory retires all
+  rules managed through the directory. Leaving the variable unset preserves
+  existing rules.
+- To manage an existing UI rule without changing its ID or incident history,
+  use the same `ruleName` and set `adoptExisting: true`. The Rules API rejects
+  edits and deletes on active managed rules. Keep skips an in-place
+  `ruleName` change to protect the existing rule.
+- If the directory itself is unreadable, Keep logs the error, preserves all
+  existing rules, and starts the API.
 
 Provisioning rejects CEL expressions the Correlation editor cannot parse, such
 as regex `matches()`. The `POST /rules` endpoint accepts expressions without
 checking that the editor can parse them.
 
-An invalid manifest stops the backend from starting. If the manifest or the
-database contains conflicting rule names, Keep logs the conflict and starts the
-API. The entire reconciliation is skipped, including unrelated changes in the
-same manifest.
-
-Use the same manifest across backend instances. A backend uses its own manifest
-at startup and retires managed rules that are absent from it. During a rolling
-upgrade or an image rollback, older backends can still edit and delete managed
-rules. When the newer version starts with the same manifest, it restores edited
-or soft-deleted rules by ID. If an older backend created a conflicting rule
-name, resolve the conflict before retrying provisioning.
-
-Ownership is stored in the existing tenant configuration. An image rollback to
-the previous version can use the same database and startup settings.
+Use the same directory contents on all backend instances. During an image
+rollback, older backends can still edit or delete managed rules. When a newer
+version starts with those rules configured, it restores edited or soft-deleted
+rules by ID. Ownership and file associations use the existing tenant
+configuration and require no database migration.
