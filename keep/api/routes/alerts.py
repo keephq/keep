@@ -29,10 +29,14 @@ from keep.api.core.alerts import (
 )
 from keep.api.core.cel_to_sql.sql_providers.base import CelToSqlException
 from keep.api.core.config import config
+from keep.api.core.db import (
+    add_audit,
+)
 from keep.api.core.db import dismiss_error_alerts as dismiss_error_alerts_db
 from keep.api.core.db import enrich_alerts_with_incidents
 from keep.api.core.db import get_alert_audit as get_alert_audit_db
 from keep.api.core.db import (
+    get_alert_audit_comments,
     get_alerts_by_fingerprint,
     get_alerts_by_ids,
     get_alerts_metrics_by_provider,
@@ -51,6 +55,7 @@ from keep.api.core.elastic import ElasticClient
 from keep.api.core.metrics import running_tasks_by_process_gauge, running_tasks_gauge
 from keep.api.models.action_type import ActionType
 from keep.api.models.alert import (
+    AddAlertCommentRequestBody,
     AlertDto,
     AlertErrorDto,
     AlertStatus,
@@ -1392,6 +1397,90 @@ def get_alert_audit(
 
     grouped_events = AlertAuditDto.from_orm_list(alert_audit)
     return grouped_events
+
+
+@router.get(
+    "/{fingerprint}/comments",
+    description="Get alert comments",
+)
+def get_alert_comments(
+    fingerprint: str,
+    limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0),
+    authenticated_entity: AuthenticatedEntity = Depends(
+        IdentityManagerFactory.get_auth_verifier(["read:alert"])
+    ),
+) -> list[AlertAuditDto]:
+    tenant_id = authenticated_entity.tenant_id
+    logger.info(
+        "Fetching alert comments",
+        extra={
+            "fingerprint": fingerprint,
+            "tenant_id": tenant_id,
+        },
+    )
+    alerts = get_alerts_by_fingerprint(tenant_id, fingerprint, limit=1)
+    if not alerts:
+        raise HTTPException(status_code=404, detail="Alert not found")
+
+    comments = get_alert_audit_comments(
+        tenant_id, fingerprint, limit=limit, offset=offset
+    )
+    return [AlertAuditDto.from_orm(comment) for comment in comments]
+
+
+@router.post(
+    "/{fingerprint}/comments",
+    description="Add a comment to an alert",
+    status_code=201,
+)
+def add_alert_comment(
+    fingerprint: str,
+    comment_request: AddAlertCommentRequestBody,
+    authenticated_entity: AuthenticatedEntity = Depends(
+        IdentityManagerFactory.get_auth_verifier(["read:alert"])  # also NOC
+    ),
+    pusher_client: Pusher = Depends(get_pusher_client),
+    session: Session = Depends(get_session),
+) -> AlertAuditDto:
+    tenant_id = authenticated_entity.tenant_id
+    text = comment_request.comment.strip()
+    if not text or len(text) > 4096:
+        raise HTTPException(
+            status_code=400, detail="Comment must be between 1 and 4096 characters"
+        )
+    logger.info(
+        "Adding comment to alert",
+        extra={
+            "fingerprint": fingerprint,
+            "tenant_id": tenant_id,
+            "commenter": authenticated_entity.email,
+        },
+    )
+    alerts = get_alerts_by_fingerprint(tenant_id, fingerprint, limit=1)
+    if not alerts:
+        raise HTTPException(status_code=404, detail="Alert not found")
+
+    audit = add_audit(
+        tenant_id,
+        fingerprint,
+        authenticated_entity.email,
+        ActionType.COMMENT,
+        text,
+        session=session,
+        commit=False,
+    )
+    session.commit()
+    session.refresh(audit)
+
+    if pusher_client:
+        pusher_client.trigger(
+            f"private-{tenant_id}",
+            "alert-comment",
+            {"fingerprint": fingerprint},
+        )
+
+    return AlertAuditDto.from_orm(audit)
 
 
 @router.get("/quality/metrics", description="Get alert quality")

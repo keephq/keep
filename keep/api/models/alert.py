@@ -370,6 +370,10 @@ class EnrichAlertNoteRequestBody(BaseModel):
     fingerprint: str
 
 
+class AddAlertCommentRequestBody(BaseModel):
+    comment: str
+
+
 class EnrichAlertRequestBody(BaseModel):
     enrichments: dict[str, str]
     fingerprint: str

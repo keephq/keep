@@ -3795,6 +3795,22 @@ def get_alert_comments_count_by_fingerprint(tenant_id: str) -> dict[str, int]:
     return {fingerprint: count for fingerprint, count in rows}
 
 
+def get_alert_audit_comments(
+    tenant_id: str, fingerprint: str, limit: int = 50, offset: int = 0
+) -> List[AlertAudit]:
+    with Session(engine) as session:
+        query = (
+            select(AlertAudit)
+            .where(AlertAudit.tenant_id == tenant_id)
+            .where(AlertAudit.fingerprint == fingerprint)
+            .where(AlertAudit.action == ActionType.COMMENT.value)
+            .order_by(AlertAudit.timestamp.asc(), AlertAudit.id)
+            .offset(offset)
+            .limit(limit)
+        )
+        return session.execute(query).scalars().all()
+
+
 def get_incidents_meta_for_tenant(tenant_id: str) -> dict:
     with Session(engine) as session:
 
