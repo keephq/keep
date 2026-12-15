@@ -3787,14 +3787,29 @@ def get_alert_audit(
 
 
 def get_alert_comments(
-    tenant_id: str, fingerprint: str, limit: int = 50, offset: int = 0
+    tenant_id: str,
+    fingerprint: str,
+    limit: int = 50,
+    offset: int = 0,
+    order: str = "asc",
 ) -> List[AlertComment]:
+    """Comments of one alert thread.
+
+    order="desc" returns the newest page first (oldest of the page last),
+    which lets the UI load the tail of a long thread and page towards
+    older entries without knowing the total count.
+    """
     with Session(engine) as session:
+        order_by = (
+            [AlertComment.created_at.desc(), AlertComment.id.desc()]
+            if order == "desc"
+            else [AlertComment.created_at.asc(), AlertComment.id]
+        )
         query = (
             select(AlertComment)
             .where(AlertComment.tenant_id == tenant_id)
             .where(AlertComment.fingerprint == fingerprint)
-            .order_by(AlertComment.created_at.asc(), AlertComment.id)
+            .order_by(*order_by)
             .offset(offset)
             .limit(limit)
         )

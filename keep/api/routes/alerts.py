@@ -1464,6 +1464,7 @@ def get_alert_comments(
     fingerprint: str,
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0),
+    order: str = Query("asc", pattern="^(asc|desc)$"),
     authenticated_entity: AuthenticatedEntity = Depends(
         IdentityManagerFactory.get_auth_verifier(["read:alert"])
     ),
@@ -1480,7 +1481,9 @@ def get_alert_comments(
     if not alerts:
         raise HTTPException(status_code=404, detail="Alert not found")
 
-    comments = get_alert_comments_db(tenant_id, fingerprint, limit=limit, offset=offset)
+    comments = get_alert_comments_db(
+        tenant_id, fingerprint, limit=limit, offset=offset, order=order
+    )
     return [AlertCommentDto.from_orm(comment) for comment in comments]
 
 

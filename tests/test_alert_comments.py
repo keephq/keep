@@ -1001,3 +1001,31 @@ def test_deleted_comment_text_is_not_retained(
         .first()
         is None
     )
+
+
+@pytest.mark.parametrize("test_app", ["NO_AUTH"], indirect=True)
+def test_get_comments_supports_desc_order(db_session, client, test_app, create_alert):
+    """order=desc returns the newest page first so the UI can load the tail
+    of a long thread; offset then pages towards older entries."""
+    fp = _fingerprint("fp-desc")
+    _make_alert(create_alert, fp)
+    for i in range(5):
+        assert _add_comment(client, fp, f"comment {i}").status_code == 201
+
+    newest_first = client.get(
+        f"/alerts/{fp}/comments?limit=3&order=desc", headers=AUTH
+    ).json()
+    assert [c["comment"] for c in newest_first] == [
+        "comment 4",
+        "comment 3",
+        "comment 2",
+    ]
+
+    older_page = client.get(
+        f"/alerts/{fp}/comments?limit=3&order=desc&offset=3", headers=AUTH
+    ).json()
+    assert [c["comment"] for c in older_page] == ["comment 1", "comment 0"]
+
+    # default stays ascending
+    ascending = client.get(f"/alerts/{fp}/comments?limit=3", headers=AUTH).json()
+    assert [c["comment"] for c in ascending] == ["comment 0", "comment 1", "comment 2"]
