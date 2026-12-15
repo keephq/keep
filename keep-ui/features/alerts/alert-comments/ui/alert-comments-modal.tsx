@@ -157,7 +157,11 @@ export const AlertCommentsModal = ({
       }
     };
     bind("poll-alerts", callback);
-    return () => unbind("poll-alerts", callback);
+    // block body: unbind returns the channel, and an effect destructor must
+    // return void
+    return () => {
+      unbind("poll-alerts", callback);
+    };
   }, [alert, bind, unbind, fetchNewestPage, mergeNewestComments]);
 
   // Auto-scroll to the newest comment when the modal opens; deliberately
