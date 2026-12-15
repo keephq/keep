@@ -25,6 +25,8 @@ from fastapi import (
 )
 from fastapi.responses import JSONResponse
 from pusher import Pusher
+from sqlalchemy import delete as sa_delete
+from sqlalchemy.orm.exc import StaleDataError
 from sqlalchemy_utils import UUIDType
 from sqlmodel import Session
 
@@ -1439,6 +1441,20 @@ def _trigger_comment_realtime_update(
         )
 
 
+def _raise_comment_gone(tenant_id: str, comment_id: UUID) -> None:
+    """Raise 404 if the comment disappeared, 409 if it changed concurrently.
+
+    Called after a StaleDataError: the UPDATE/DELETE emitted by the request
+    transaction matched no rows, meaning another request modified or deleted
+    the comment in the meantime."""
+    if get_alert_comment_by_id(tenant_id, comment_id) is None:
+        raise HTTPException(status_code=404, detail="Comment not found")
+    raise HTTPException(
+        status_code=409,
+        detail="Comment was modified concurrently, please retry",
+    )
+
+
 @router.get(
     "/{fingerprint:path}/comments",
     description="Get alert comments",
@@ -1552,7 +1568,7 @@ def edit_alert_comment(
             "editor": authenticated_entity.email,
         },
     )
-    alert_comment = get_alert_comment_by_id(tenant_id, comment_id)
+    alert_comment = get_alert_comment_by_id(tenant_id, comment_id, session=session)
     if not alert_comment or alert_comment.fingerprint != fingerprint:
         raise HTTPException(status_code=404, detail="Comment not found")
 
@@ -1572,26 +1588,30 @@ def edit_alert_comment(
             status_code=400, detail="Comment must be between 1 and 4096 characters"
         )
 
-    # the comment was loaded in its own session and is detached here;
-    # reattach it to the request session so the update is persisted
-    session.add(alert_comment)
+    # the comment is attached to the request session, so the update and the
+    # audit echo are one transaction; a concurrent delete surfaces at flush
+    # time as a rowcount mismatch (StaleDataError) instead of a silent or
+    # half-applied write
     alert_comment.comment = text
     alert_comment.edited_at = datetime.utcnow()
-    # flush so the UPDATE is emitted within the same transaction as the echo
-    session.flush()
 
     # dual-write an audit echo so the alert timeline reflects the edit;
     # the comment row and the echo are committed in a single transaction
-    add_audit(
-        tenant_id,
-        fingerprint,
-        authenticated_entity.email,
-        ActionType.COMMENT_EDIT,
-        f"Comment edited by {authenticated_entity.email} - {text}",
-        session=session,
-        commit=False,
-    )
-    session.commit()
+    try:
+        session.flush()
+        add_audit(
+            tenant_id,
+            fingerprint,
+            authenticated_entity.email,
+            ActionType.COMMENT_EDIT,
+            f"Comment edited by {authenticated_entity.email} - {text}",
+            session=session,
+            commit=False,
+        )
+        session.commit()
+    except StaleDataError:
+        session.rollback()
+        _raise_comment_gone(tenant_id, comment_id)
     session.refresh(alert_comment)
 
     _trigger_comment_realtime_update(pusher_client, tenant_id, fingerprint)
@@ -1622,7 +1642,7 @@ def delete_alert_comment(
             "deleter": authenticated_entity.email,
         },
     )
-    alert_comment = get_alert_comment_by_id(tenant_id, comment_id)
+    alert_comment = get_alert_comment_by_id(tenant_id, comment_id, session=session)
     if not alert_comment or alert_comment.fingerprint != fingerprint:
         raise HTTPException(status_code=404, detail="Comment not found")
 
@@ -1636,12 +1656,22 @@ def delete_alert_comment(
             detail="Only the comment author or an admin can modify this comment",
         )
 
-    session.delete(alert_comment)
-    # flush so the DELETE is emitted within the same transaction as the echo
-    session.flush()
-
     # dual-write an audit echo so the alert timeline reflects the deletion;
-    # the comment row and the echo are committed in a single transaction
+    # the comment row and the echo are committed in a single transaction.
+    # The row is removed with a conditional DELETE and its rowcount checked:
+    # SQLAlchemy only warns (never raises) when a 0-row ORM DELETE is
+    # flushed, so a concurrent delete would otherwise be reported as 204.
+    result = session.execute(
+        sa_delete(AlertComment).where(
+            AlertComment.tenant_id == tenant_id,
+            AlertComment.id == comment_id,
+        )
+    )
+    if result.rowcount == 0:
+        # the comment is gone between the lookup and the write
+        session.rollback()
+        _raise_comment_gone(tenant_id, comment_id)
+    session.flush()
     add_audit(
         tenant_id,
         fingerprint,

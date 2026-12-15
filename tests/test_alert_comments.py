@@ -862,3 +862,87 @@ def test_fingerprint_with_slashes_is_supported(
     _make_alert(create_alert, other)
     assert _add_comment(client, other, "other thread").status_code == 201
     assert _get_comments(client, fp).json() == []
+
+
+def _delete_concurrently(comment_id):
+    """Delete the comment row through a separate session, as another
+    request would between our lookup and our write."""
+    import keep.api.core.db as keep_db
+    from sqlalchemy import delete as sa_delete
+    from sqlmodel import Session
+
+    with Session(keep_db.engine) as other_session:
+        other_session.execute(
+            sa_delete(AlertComment).where(AlertComment.id == comment_id)
+        )
+        other_session.commit()
+
+
+@pytest.mark.parametrize("test_app", ["NO_AUTH"], indirect=True)
+def test_patch_after_concurrent_delete_returns_404(
+    db_session, client, test_app, create_alert, monkeypatch
+):
+    """PATCH of a comment deleted between lookup and write must 404, not 500.
+
+    Regression for the audit finding: the comment used to be loaded through a
+    separate session, so a concurrent DELETE made the later UPDATE match 0
+    rows and SQLAlchemy raised StaleDataError to the client."""
+    from keep.api.routes import alerts as alerts_routes
+
+    fp = _fingerprint("fp-race-patch")
+    _make_alert(create_alert, fp)
+    created = _add_comment(client, fp, "doomed to race")
+    comment_id = uuid.UUID(created.json()["id"])
+
+    real_lookup = alerts_routes.get_alert_comment_by_id
+
+    def lookup_then_delete(tenant_id, cid, session=None):
+        instance = real_lookup(tenant_id, cid, session=session)
+        _delete_concurrently(cid)
+        return instance
+
+    monkeypatch.setattr(alerts_routes, "get_alert_comment_by_id", lookup_then_delete)
+
+    response = _edit_comment(client, fp, str(comment_id), "lost edit")
+    assert response.status_code == 404
+    assert _get_comments(client, fp).json() == []
+    # the rolled-back transaction left no edit echo behind
+    assert _comment_audit_rows(db_session, fp, COMMENT_EDIT_ACTION) == []
+
+
+@pytest.mark.parametrize("test_app", ["NO_AUTH"], indirect=True)
+def test_delete_after_concurrent_delete_returns_404(
+    db_session, client, test_app, create_alert, monkeypatch
+):
+    """DELETE racing another DELETE must 404, not 500 (StaleDataError)."""
+    from keep.api.routes import alerts as alerts_routes
+
+    fp = _fingerprint("fp-race-delete")
+    _make_alert(create_alert, fp)
+    created = _add_comment(client, fp, "deleted twice")
+    comment_id = uuid.UUID(created.json()["id"])
+
+    real_lookup = alerts_routes.get_alert_comment_by_id
+
+    def lookup_then_delete(tenant_id, cid, session=None):
+        instance = real_lookup(tenant_id, cid, session=session)
+        _delete_concurrently(cid)
+        return instance
+
+    monkeypatch.setattr(alerts_routes, "get_alert_comment_by_id", lookup_then_delete)
+
+    response = _delete_comment(client, fp, str(comment_id))
+    assert response.status_code == 404
+    assert _get_comments(client, fp).json() == []
+
+
+@pytest.mark.parametrize("test_app", ["NO_AUTH"], indirect=True)
+def test_repeated_delete_returns_404(db_session, client, test_app, create_alert):
+    """Deleting an already deleted comment returns 404 (not 500)."""
+    fp = _fingerprint("fp-double-delete")
+    _make_alert(create_alert, fp)
+    created = _add_comment(client, fp, "delete me twice")
+    comment_id = created.json()["id"]
+
+    assert _delete_comment(client, fp, comment_id).status_code == 204
+    assert _delete_comment(client, fp, comment_id).status_code == 404

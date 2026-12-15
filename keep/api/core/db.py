@@ -3799,8 +3799,17 @@ def get_alert_comments(
         return session.execute(query).scalars().all()
 
 
-def get_alert_comment_by_id(tenant_id: str, comment_id: UUID) -> Optional[AlertComment]:
-    with Session(engine) as session:
+def get_alert_comment_by_id(
+    tenant_id: str,
+    comment_id: UUID,
+    session: Optional[Session] = None,
+) -> Optional[AlertComment]:
+    """Load a comment by id.
+
+    When ``session`` is given, the instance stays attached to it so the
+    caller can mutate and commit in the same request transaction.
+    """
+    with existed_or_new_session(session) as session:
         query = (
             select(AlertComment)
             .where(AlertComment.tenant_id == tenant_id)
