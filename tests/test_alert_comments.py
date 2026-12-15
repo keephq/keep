@@ -790,3 +790,41 @@ def test_edited_marker_lifecycle(db_session, client, test_app, create_alert):
     assert len(entries) == 1
     assert entries[0]["edited"] is True
     assert entries[0]["edited_at"] is not None
+
+
+class _FailingPusher:
+    """Pusher stand-in whose trigger always raises (realtime outage)."""
+
+    def trigger(self, *args, **kwargs):
+        raise RuntimeError("pusher is down")
+
+
+@pytest.mark.parametrize("test_app", ["NO_AUTH"], indirect=True)
+def test_pusher_failure_does_not_fail_comment_crud(
+    db_session, client, test_app, create_alert
+):
+    """A realtime (Pusher) outage must not turn a committed change into a 500.
+
+    Regression for the audit finding: trigger() used to run unguarded right
+    after session.commit(), so a Pusher exception surfaced as HTTP 500 and a
+    client retry created a duplicate comment."""
+    from keep.api.core.dependencies import get_pusher_client
+
+    fp = _fingerprint("fp-pusher-down")
+    _make_alert(create_alert, fp)
+    test_app.dependency_overrides[get_pusher_client] = lambda: _FailingPusher()
+    try:
+        created = _add_comment(client, fp, "posted during outage")
+        assert created.status_code == 201
+
+        comment_id = created.json()["id"]
+        edited = _edit_comment(client, fp, comment_id, "edited during outage")
+        assert edited.status_code == 200
+
+        deleted = _delete_comment(client, fp, comment_id)
+        assert deleted.status_code == 204
+    finally:
+        test_app.dependency_overrides.pop(get_pusher_client, None)
+
+    # every mutation landed exactly once despite the realtime outage
+    assert _get_comments(client, fp).json() == []

@@ -1413,6 +1413,32 @@ def get_alert_audit(
     return grouped_events
 
 
+def _trigger_comment_realtime_update(
+    pusher_client: Optional[Pusher], tenant_id: str, fingerprint: str
+) -> None:
+    """Notify websocket subscribers that a comment thread changed.
+
+    Reuses the existing "poll-alerts" event so the UI polling hook
+    refetches the thread and the comment counter without a new
+    subscription. Realtime failures are logged and swallowed: the
+    change is already committed and clients fall back to polling.
+    """
+    if not pusher_client:
+        return
+    try:
+        pusher_client.trigger(
+            f"private-{tenant_id}",
+            "poll-alerts",
+            {"fingerprints": fingerprints_for_poll_payload([fingerprint])},
+        )
+    except Exception:
+        logger.warning(
+            "Failed to push realtime comment update",
+            extra={"tenant_id": tenant_id, "fingerprint": fingerprint},
+            exc_info=True,
+        )
+
+
 @router.get(
     "/{fingerprint}/comments",
     description="Get alert comments",
@@ -1497,12 +1523,7 @@ def add_alert_comment(
     session.commit()
     session.refresh(alert_comment)
 
-    if pusher_client:
-        pusher_client.trigger(
-            f"private-{tenant_id}",
-            "alert-comment",
-            {"fingerprint": fingerprint},
-        )
+    _trigger_comment_realtime_update(pusher_client, tenant_id, fingerprint)
 
     return AlertCommentDto.from_orm(alert_comment)
 
@@ -1573,12 +1594,7 @@ def edit_alert_comment(
     session.commit()
     session.refresh(alert_comment)
 
-    if pusher_client:
-        pusher_client.trigger(
-            f"private-{tenant_id}",
-            "alert-comment",
-            {"fingerprint": fingerprint},
-        )
+    _trigger_comment_realtime_update(pusher_client, tenant_id, fingerprint)
 
     return AlertCommentDto.from_orm(alert_comment)
 
@@ -1637,12 +1653,7 @@ def delete_alert_comment(
     )
     session.commit()
 
-    if pusher_client:
-        pusher_client.trigger(
-            f"private-{tenant_id}",
-            "alert-comment",
-            {"fingerprint": fingerprint},
-        )
+    _trigger_comment_realtime_update(pusher_client, tenant_id, fingerprint)
 
     return Response(status_code=204)
 
