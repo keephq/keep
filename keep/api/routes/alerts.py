@@ -1625,6 +1625,7 @@ def edit_alert_comment(
 @router.delete(
     "/{fingerprint:path}/comments/{comment_id}",
     description="Delete an alert comment",
+    status_code=204,
 )
 def delete_alert_comment(
     fingerprint: str,

@@ -369,13 +369,21 @@ class AlertComment(SQLModel, table=True):
 
     id: UUID = Field(default_factory=uuid4, primary_key=True)
     fingerprint: str = Field(nullable=False)
-    tenant_id: str = Field(foreign_key="tenant.id", nullable=False)
+    tenant_id: str = Field(nullable=False)
     comment: str = Field(sa_column=Column(TEXT))
     user_id: str = Field(nullable=False)
     created_at: datetime = Field(default_factory=datetime.utcnow, nullable=False)
     edited_at: Optional[datetime] = Field(default=None, nullable=True)
 
     __table_args__ = (
+        # named to match the alert_comment_table migration; create_all-based
+        # environments (tests) and alembic must agree on the schema
+        ForeignKeyConstraint(
+            ["tenant_id"],
+            ["tenant.id"],
+            name="fk_alertcomment_tenant_cascade",
+            ondelete="CASCADE",
+        ),
         Index(
             "ix_alert_comment_tenant_fp_created",
             "tenant_id",
