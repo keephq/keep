@@ -49,6 +49,7 @@ class BaseProvider(metaclass=abc.ABCMeta):
     PROVIDER_SCOPES: list[ProviderScope] = []
     PROVIDER_METHODS: list[ProviderMethod] = []
     FINGERPRINT_FIELDS: list[str] = []
+    DEFAULT_TIMEOUT = (10, 30)
     PROVIDER_COMING_SOON = False  # tb: if the provider is coming soon, we show it in the UI but don't allow it to be added
     PROVIDER_CATEGORY: list[
         Literal[
@@ -871,6 +872,7 @@ class BaseProvider(metaclass=abc.ABCMeta):
             json=alert_model.dict(),
             headers=headers,
             params={"provider_id": self.provider_id},
+            timeout=self.DEFAULT_TIMEOUT,
         )
         try:
             response.raise_for_status()
