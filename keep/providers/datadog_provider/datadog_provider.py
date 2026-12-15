@@ -1319,8 +1319,9 @@ class DatadogProvider(BaseTopologyProvider, ProviderHealthMixin):
     ) -> AlertDto:
         tags = event.get("tags", "")
         if isinstance(tags, str):
+            # the "monitor" tag is dropped below, once tags is a dict; it is not
+            # guaranteed to be present, so don't use list.remove here
             tags_list = tags.split(",")
-            tags_list.remove("monitor")
             tags = {}
 
             try:
