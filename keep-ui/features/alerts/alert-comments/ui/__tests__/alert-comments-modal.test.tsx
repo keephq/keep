@@ -29,6 +29,15 @@ jest.mock("@/utils/hooks/useConfig", () => ({
   useConfig: jest.fn(),
 }));
 
+// The websocket hook is mocked so the live-update test can trigger the
+// "poll-alerts" callback directly (no real Pusher client in jsdom).
+jest.mock("@/utils/hooks/usePusher", () => ({
+  useWebsocket: jest.fn().mockReturnValue({
+    bind: jest.fn(),
+    unbind: jest.fn(),
+  }),
+}));
+
 // jsdom does not implement scrollIntoView (used by the auto-scroll effect).
 Element.prototype.scrollIntoView = jest.fn();
 
@@ -96,14 +105,14 @@ describe("AlertCommentsModal", () => {
     expect(await screen.findByText("No comments yet")).toBeInTheDocument();
   });
 
-  it("renders author and comment rows, stripping the legacy note prefix", async () => {
+  it("renders comment rows verbatim, even text that resembles a legacy note", async () => {
     getApiMock().get.mockResolvedValueOnce([
       commentFixture(),
       commentFixture({
         id: "comment-2",
         user_id: "bob@example.com",
         comment:
-          "Comment added by bob@example.com - Legacy note from the old flow",
+          "Comment added by bob@example.com - this is what the user typed",
       }),
     ]);
 
@@ -112,43 +121,52 @@ describe("AlertCommentsModal", () => {
     expect(await screen.findByText("alice@example.com")).toBeInTheDocument();
     expect(screen.getByText("First comment")).toBeInTheDocument();
     expect(screen.getByText("bob@example.com")).toBeInTheDocument();
-    // The legacy "Comment added by ..." prefix is stripped for display only.
+    // User text is never rewritten on display: every row of the alertcomment
+    // table is user-authored, so a legacy-style prefix must show as typed.
     expect(
-      screen.getByText("Legacy note from the old flow")
+      screen.getByText(
+        "Comment added by bob@example.com - this is what the user typed"
+      )
     ).toBeInTheDocument();
-    expect(screen.queryByText(/Comment added by/)).not.toBeInTheDocument();
     expect(screen.getAllByTestId("comment-row")).toHaveLength(2);
   });
 
-  it("renders the (edited) marker only for edited comments", async () => {
+  it("renders the (edited) marker with the last edit time", async () => {
+    // GET responses are in the backend's desc order: newest first.
     getApiMock().get.mockResolvedValueOnce([
-      commentFixture({ edited: true, edited_at: "2026-01-15T11:00:00" }),
       commentFixture({
         id: "comment-2",
         user_id: "bob@example.com",
         comment: "Plain comment",
+        created_at: "2026-01-15T10:05:00",
       }),
+      commentFixture({ edited: true, edited_at: "2026-01-15T11:00:00" }),
     ]);
 
     renderModal();
 
     expect(await screen.findByText("First comment")).toBeInTheDocument();
-    expect(screen.getByText("(edited)")).toBeInTheDocument();
 
     const rows = screen.getAllByTestId("comment-row");
+    const marker = within(rows[0]).getByTestId("comment-edited-marker");
+    // the marker states the fact of the edit and the last edit time
+    expect(marker).toHaveTextContent("(edited");
+    expect(within(marker).getByText(/ago/)).toBeInTheDocument();
     expect(
       within(rows[1]).queryByTestId("comment-edited-marker")
     ).not.toBeInTheDocument();
   });
 
   it("shows Edit and Delete for own comments and hides them for other users' comments", async () => {
+    // GET responses are in the backend's desc order: newest first.
     getApiMock().get.mockResolvedValueOnce([
-      commentFixture({ user_id: CURRENT_USER_EMAIL }),
       commentFixture({
         id: "comment-2",
         user_id: "bob@example.com",
         comment: "From Bob",
+        created_at: "2026-01-15T10:05:00",
       }),
+      commentFixture({ user_id: CURRENT_USER_EMAIL }),
     ]);
 
     renderModal();
@@ -274,13 +292,15 @@ describe("AlertCommentsModal", () => {
         { comment: "Updated text" }
       );
     });
-    // The row shows the updated text and the (edited) marker. The queries run
-    // inside waitFor: the async save resolves outside act(), and Tremor's
-    // delayed re-renders can detach nodes between a bare findByText and the
-    // assertion.
+    // The row shows the updated text and the (edited <time>) marker. The
+    // queries run inside waitFor: the async save resolves outside act(), and
+    // Tremor's delayed re-renders can detach nodes between a bare findByText
+    // and the assertion.
     await waitFor(() => {
       expect(screen.getByText("Updated text")).toBeInTheDocument();
-      expect(screen.getByText("(edited)")).toBeInTheDocument();
+      const marker = screen.getByTestId("comment-edited-marker");
+      expect(marker).toHaveTextContent("(edited");
+      expect(within(marker).getByText(/ago/)).toBeInTheDocument();
       expect(
         screen.queryByTestId("edit-comment-input")
       ).not.toBeInTheDocument();
@@ -445,5 +465,109 @@ describe("AlertCommentsModal", () => {
     );
     expect(alertsMutatorMock).not.toHaveBeenCalled();
     expect(handleCloseMock).not.toHaveBeenCalled();
+  });
+
+  it("loads the newest page first and pages older comments in on demand", async () => {
+    const apiMock = getApiMock();
+    const makeComment = (i: number) =>
+      commentFixture({
+        id: `comment-${i}`,
+        comment: `comment ${i}`,
+        created_at: new Date(Date.UTC(2026, 0, 1, 0, 0, 0, i))
+          .toISOString()
+          .slice(0, 19),
+      });
+    // The backend answers order=desc: the newest 200 comments first.
+    const newestPage = Array.from({ length: 200 }, (_, i) =>
+      makeComment(199 - i)
+    );
+    apiMock.get.mockResolvedValueOnce(newestPage);
+
+    renderModal();
+
+    // The newest comment is displayed at the bottom (ascending display).
+    expect(await screen.findByText("comment 199")).toBeInTheDocument();
+    expect(apiMock.get).toHaveBeenCalledWith(
+      expect.stringContaining("order=desc")
+    );
+    // A full page means there may be older comments behind it.
+    expect(screen.getByTestId("load-older-comments")).toBeInTheDocument();
+
+    apiMock.get.mockResolvedValueOnce([makeComment(-1)]);
+    fireEvent.click(screen.getByTestId("load-older-comments"));
+
+    // The older comment is prepended above the previously loaded page.
+    expect(await screen.findByText("comment -1")).toBeInTheDocument();
+    const rows = screen.getAllByTestId("comment-row");
+    expect(within(rows[0]).getByText("comment -1")).toBeInTheDocument();
+    // The fetched page was shorter than a full page, so nothing older remains.
+    expect(screen.queryByTestId("load-older-comments")).not.toBeInTheDocument();
+    expect(rows).toHaveLength(201);
+  });
+
+  it("refreshes the open thread when a poll-alerts event names its fingerprint", async () => {
+    const { useWebsocket } = jest.requireMock("@/utils/hooks/usePusher");
+    const bindMock = jest.fn();
+    (useWebsocket as jest.Mock).mockReturnValue({
+      bind: bindMock,
+      unbind: jest.fn(),
+    });
+    const apiMock = getApiMock();
+    apiMock.get.mockResolvedValueOnce([commentFixture()]);
+    apiMock.get.mockResolvedValueOnce([
+      commentFixture(),
+      commentFixture({
+        id: "comment-2",
+        user_id: "bob@example.com",
+        comment: "Live reply",
+        created_at: "2026-01-15T10:05:00",
+      }),
+    ]);
+
+    renderModal();
+    await screen.findByText("First comment");
+
+    const pollCall = bindMock.mock.calls.find((call) => call[0] === "poll-alerts");
+    expect(pollCall).toBeDefined();
+    const [, onPollAlerts] = pollCall!;
+
+    // Another user's comment arrives; the backend emits poll-alerts with
+    // this thread's fingerprint and the modal refreshes without a reload.
+    onPollAlerts({ fingerprints: ["fp/with/slashes"] });
+
+    expect(await screen.findByText("Live reply")).toBeInTheDocument();
+    expect(screen.getAllByTestId("comment-row")).toHaveLength(2);
+  });
+
+  it("ignores a second submit while the first request is in flight", async () => {
+    const apiMock = getApiMock();
+    let resolvePost: (value: unknown) => void = () => {};
+    apiMock.get.mockResolvedValueOnce([]);
+    apiMock.post.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolvePost = resolve;
+        })
+    );
+
+    renderModal();
+    await screen.findByText("No comments yet");
+
+    fireEvent.change(screen.getByTestId("comment-input"), {
+      target: { value: "posted exactly once" },
+    });
+    const submit = screen.getByTestId("submit-comment");
+    // Both clicks land in the same tick: the in-flight ref must swallow
+    // the second one (double Ctrl+Enter), no duplicate comment.
+    fireEvent.click(submit);
+    fireEvent.click(submit);
+
+    expect(apiMock.post).toHaveBeenCalledTimes(1);
+
+    resolvePost(
+      commentFixture({ id: "comment-2", comment: "posted exactly once" })
+    );
+    await screen.findByText("posted exactly once");
+    expect(apiMock.post).toHaveBeenCalledTimes(1);
   });
 });
