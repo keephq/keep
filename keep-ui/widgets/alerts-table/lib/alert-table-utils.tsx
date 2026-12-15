@@ -33,6 +33,7 @@ import { useConfig } from "@/utils/hooks/useConfig";
 import {
   TableIndeterminateCheckbox,
   TableSeverityCell,
+  Tooltip,
   UISeverity,
 } from "@/shared/ui";
 import { DynamicImageProviderIcon, Link } from "@/components/ui";
@@ -520,13 +521,22 @@ export const useAlertTableCols = (
       enableResizing: false,
       cell: (context) => (
         <div className="flex items-center justify-center">
-          <Icon
-            icon={getStatusIcon(context.getValue(), context.row.original.isNoisy)}
-            size="sm"
-            color={getStatusColor(context.getValue())}
-            className="!p-0 h-32px w-32px"
-            tooltip={context.getValue()}
-          />
+          <Tooltip
+            asChild
+            content={context.getValue()}
+            className="z-[100]"
+            showArrow={false}
+          >
+            <Icon
+              icon={getStatusIcon(
+                context.getValue(),
+                context.row.original.isNoisy
+              )}
+              size="sm"
+              color={getStatusColor(context.getValue())}
+              className="!p-0 h-32px w-32px"
+            />
+          </Tooltip>
         </div>
       ),
       meta: {
