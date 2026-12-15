@@ -828,3 +828,37 @@ def test_pusher_failure_does_not_fail_comment_crud(
 
     # every mutation landed exactly once despite the realtime outage
     assert _get_comments(client, fp).json() == []
+
+
+@pytest.mark.parametrize("test_app", ["NO_AUTH"], indirect=True)
+def test_fingerprint_with_slashes_is_supported(
+    db_session, client, test_app, create_alert
+):
+    """Fingerprints containing "/" must work on the real backend routes.
+
+    Regression for the audit finding: the routes declared a plain
+    "{fingerprint}" path parameter, so ASGI servers decode "%2F" back to "/"
+    and the route stopped matching (404). The UI test only asserted on the
+    mock URL, never on backend routing."""
+    fp = "ns/app-with/slashes"
+    _make_alert(create_alert, fp)
+
+    created = _add_comment(client, fp, "comment on a slashed fingerprint")
+    assert created.status_code == 201
+    comment_id = created.json()["id"]
+
+    entries = _get_comments(client, fp).json()
+    assert _texts(entries) == ["comment on a slashed fingerprint"]
+
+    edited = _edit_comment(client, fp, comment_id, "edited")
+    assert edited.status_code == 200
+
+    deleted = _delete_comment(client, fp, comment_id)
+    assert deleted.status_code == 204
+    assert _get_comments(client, fp).json() == []
+
+    # a different fingerprint that merely extends the path is distinct
+    other = fp + "/more"
+    _make_alert(create_alert, other)
+    assert _add_comment(client, other, "other thread").status_code == 201
+    assert _get_comments(client, fp).json() == []

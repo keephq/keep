@@ -1440,7 +1440,7 @@ def _trigger_comment_realtime_update(
 
 
 @router.get(
-    "/{fingerprint}/comments",
+    "/{fingerprint:path}/comments",
     description="Get alert comments",
 )
 def get_alert_comments(
@@ -1468,7 +1468,7 @@ def get_alert_comments(
 
 
 @router.post(
-    "/{fingerprint}/comments",
+    "/{fingerprint:path}/comments",
     description="Add a comment to an alert",
     status_code=201,
 )
@@ -1529,7 +1529,7 @@ def add_alert_comment(
 
 
 @router.patch(
-    "/{fingerprint}/comments/{comment_id}",
+    "/{fingerprint:path}/comments/{comment_id}",
     description="Edit an alert comment",
 )
 def edit_alert_comment(
@@ -1600,7 +1600,7 @@ def edit_alert_comment(
 
 
 @router.delete(
-    "/{fingerprint}/comments/{comment_id}",
+    "/{fingerprint:path}/comments/{comment_id}",
     description="Delete an alert comment",
 )
 def delete_alert_comment(
