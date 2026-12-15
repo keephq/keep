@@ -39,9 +39,10 @@ class OidcIdentityManager(BaseIdentityManager):
             )
             raise Exception(f"Missing environment variables: {', '.join(missing_vars)}")
 
-        # Remove any trailing slash from issuer
-        if self.oidc_issuer.endswith("/"):
-            self.oidc_issuer = self.oidc_issuer[:-1]
+        # Preserve the issuer exactly as configured — the JWT ``iss`` claim
+        # must match the value published in the discovery document, including
+        # any trailing slash.  Trailing slashes are normalised only when
+        # building the discovery URL (see oidc_authverifier._discover_jwks_uri).
 
         self.logger.info(
             "OIDC Identity Manager initialized for SSO authentication only"

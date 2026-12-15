@@ -30,8 +30,11 @@ def _discover_jwks_uri(issuer: str) -> str:
     Per the OpenID Connect Discovery 1.0 specification, the ``jwks_uri`` must
     be obtained from the provider's discovery document at
     ``{issuer}/.well-known/openid-configuration``.
+
+    The issuer may carry a trailing slash (e.g. Authentik); strip it only for
+    URL construction so we never produce a double-slash discovery URL.
     """
-    discovery_url = f"{issuer}/.well-known/openid-configuration"
+    discovery_url = f"{issuer.rstrip('/')}/.well-known/openid-configuration"
     resp = requests.get(discovery_url, timeout=10, headers={"User-Agent": "keep-api"})
     resp.raise_for_status()
     jwks_uri = resp.json().get("jwks_uri")
@@ -87,9 +90,10 @@ class OidcAuthVerifier(AuthVerifierBase):
                 "Missing KEEP_OIDC_ISSUER or KEEP_OIDC_CLIENT_ID environment variable"
             )
 
-        # Remove trailing slash if present on issuer
-        if self.oidc_issuer.endswith("/"):
-            self.oidc_issuer = self.oidc_issuer[:-1]
+        # Preserve the issuer exactly as configured — the JWT ``iss`` claim
+        # must match the value published in the discovery document, including
+        # any trailing slash (Authentik, Dex, etc.).  Trailing slashes are
+        # normalised only when building the discovery URL.
 
         # For id_tokens the OIDC spec guarantees aud=client_id, so client_id is
         # the default audience. KEEP_OIDC_AUDIENCE overrides it for providers
