@@ -946,3 +946,58 @@ def test_repeated_delete_returns_404(db_session, client, test_app, create_alert)
 
     assert _delete_comment(client, fp, comment_id).status_code == 204
     assert _delete_comment(client, fp, comment_id).status_code == 404
+
+
+@pytest.mark.parametrize("test_app", ["NO_AUTH"], indirect=True)
+def test_comment_audit_echoes_carry_comment_id(
+    db_session, client, test_app, create_alert
+):
+    """COMMENT/COMMENT_EDIT/UNCOMMENT echoes are attributable to their
+    comment via comment_id (audit history per comment, not per alert)."""
+    fp = _fingerprint("fp-echo-id")
+    _make_alert(create_alert, fp)
+    created = _add_comment(client, fp, "echo id check")
+    comment_id = uuid.UUID(created.json()["id"])
+
+    _edit_comment(client, fp, str(comment_id), "edited echo")
+    _delete_comment(client, fp, str(comment_id))
+
+    for action in (COMMENT_ACTION, COMMENT_EDIT_ACTION, UNCOMMENT_ACTION):
+        rows = _comment_audit_rows(db_session, fp, action)
+        assert len(rows) == 1
+        assert rows[0].comment_id == comment_id
+
+
+@pytest.mark.parametrize("test_app", ["NO_AUTH"], indirect=True)
+def test_deleted_comment_text_is_not_retained(
+    db_session, client, test_app, create_alert
+):
+    """After deletion the comment text must not survive anywhere in the DB.
+
+    Retention rule: while the comment is alive its text lives in the row and
+    in the audit echoes; on DELETE the echoes are masked and only the
+    UNCOMMENT event (no text) remains."""
+    fp = _fingerprint("fp-retention")
+    _make_alert(create_alert, fp)
+    created = _add_comment(client, fp, "secret-squirrel-text")
+    comment_id = str(created.json()["id"])
+
+    _edit_comment(client, fp, comment_id, "secret-squirrel-text-v2")
+    assert _delete_comment(client, fp, comment_id).status_code == 204
+
+    echoes = (
+        db_session.query(AlertAudit).filter(AlertAudit.fingerprint == fp).all()
+    )
+    for row in echoes:
+        assert "secret-squirrel-text" not in (row.description or "")
+    comment_echo = next(r for r in echoes if r.action == COMMENT_ACTION)
+    edit_echo = next(r for r in echoes if r.action == COMMENT_EDIT_ACTION)
+    assert comment_echo.description == ""
+    assert edit_echo.description == ""
+
+    assert (
+        db_session.query(AlertComment)
+        .filter(AlertComment.id == uuid.UUID(comment_id))
+        .first()
+        is None
+    )

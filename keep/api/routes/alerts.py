@@ -26,6 +26,7 @@ from fastapi import (
 from fastapi.responses import JSONResponse
 from pusher import Pusher
 from sqlalchemy import delete as sa_delete
+from sqlalchemy import update as sa_update
 from sqlalchemy.orm.exc import StaleDataError
 from sqlalchemy_utils import UUIDType
 from sqlmodel import Session
@@ -81,7 +82,7 @@ from keep.api.models.alert import (
     UnEnrichAlertRequestBody,
 )
 from keep.api.models.alert_audit import AlertAuditDto
-from keep.api.models.db.alert import AlertComment
+from keep.api.models.db.alert import AlertAudit, AlertComment
 from keep.api.models.db.incident import IncidentStatus
 from keep.api.models.db.rule import ResolveOn
 from keep.api.models.facet import FacetOptionsQueryDto
@@ -1535,6 +1536,7 @@ def add_alert_comment(
         text,
         session=session,
         commit=False,
+        comment_id=alert_comment.id,
     )
     session.commit()
     session.refresh(alert_comment)
@@ -1607,6 +1609,7 @@ def edit_alert_comment(
             f"Comment edited by {authenticated_entity.email} - {text}",
             session=session,
             commit=False,
+            comment_id=alert_comment.id,
         )
         session.commit()
     except StaleDataError:
@@ -1656,6 +1659,19 @@ def delete_alert_comment(
             detail="Only the comment author or an admin can modify this comment",
         )
 
+    # retention: the text of a deleted comment is not kept anywhere. Mask
+    # the text in this comment's audit echoes (COMMENT/COMMENT_EDIT) so the
+    # timeline keeps only who/when, then remove the row itself and write the
+    # UNCOMMENT echo - all in one transaction.
+    session.execute(
+        sa_update(AlertAudit)
+        .where(
+            AlertAudit.tenant_id == tenant_id,
+            AlertAudit.comment_id == comment_id,
+        )
+        .values(description="")
+    )
+
     # dual-write an audit echo so the alert timeline reflects the deletion;
     # the comment row and the echo are committed in a single transaction.
     # The row is removed with a conditional DELETE and its rowcount checked:
@@ -1680,6 +1696,7 @@ def delete_alert_comment(
         f"Comment deleted by {authenticated_entity.email}",
         session=session,
         commit=False,
+        comment_id=comment_id,
     )
     session.commit()
 

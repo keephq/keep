@@ -1260,6 +1260,7 @@ def add_audit(
     description: str,
     session: Session = None,
     commit: bool = True,
+    comment_id: Optional[UUID] = None,
 ) -> AlertAudit:
     with existed_or_new_session(session) as session:
         audit = AlertAudit(
@@ -1268,6 +1269,7 @@ def add_audit(
             user_id=user_id,
             action=action.value,
             description=description,
+            comment_id=comment_id,
         )
         session.add(audit)
         if commit:

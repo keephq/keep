@@ -320,7 +320,10 @@ class AlertAudit(SQLModel, table=True):
     # what
     action: str = Field(nullable=False)
     description: str = Field(sa_column=Column(TEXT))
-    
+    # the alert comment this audit event refers to; None for non-comment
+    # events and for rows written before the column existed
+    comment_id: Optional[UUID] = Field(default=None, index=True)
+
     mentions: list["CommentMention"] = Relationship(
         back_populates="alert_audit",
         sa_relationship_kwargs={"lazy": "selectin"}
