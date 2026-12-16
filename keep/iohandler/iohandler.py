@@ -71,6 +71,10 @@ class RenderException(Exception):
         super().__init__(message)
 
 
+# `keep.<function name>(`: the start of a Keep function call in a template.
+KEEP_FUNCTION_CALL_RE = re.compile(r"keep\.\w*\(")
+
+
 class IOHandler:
     def __init__(self, context_manager: ContextManager):
         self.context_manager = context_manager
@@ -115,11 +119,23 @@ class IOHandler:
         replacement = r"'{{ \1 }}'"
         return re.sub(pattern, replacement, template)
 
+    @staticmethod
+    def _is_keep_function_call(text, i):
+        """Whether a `keep.<name>(` function call starts at position i.
+
+        `keep.` inside a longer word, such as the host name in a rendered URL
+        (`https://keep.kb.example.com`), or followed by anything other than a function
+        name and `(` (such as `keep.kb.example.com`), is plain text, not a function call.
+        """
+        if i > 0 and (text[i - 1].isalnum() or text[i - 1] in "._-/@:"):
+            return False
+        return KEEP_FUNCTION_CALL_RE.match(text, i) is not None
+
     def extract_keep_functions(self, text):
         matches = []
         i = 0
         while i < len(text):
-            if text[i : i + 5] == "keep.":
+            if text[i : i + 5] == "keep." and self._is_keep_function_call(text, i):
                 start = i
                 func_start = text.find("(", start)
                 if func_start > -1:  # Opening '(' found after "keep."
