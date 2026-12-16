@@ -38,11 +38,11 @@ import pytest
 from fastapi import HTTPException
 
 from keep.api.core.dependencies import SINGLE_TENANT_EMAIL, SINGLE_TENANT_UUID
-from keep.identitymanager.authenticatedentity import AuthenticatedEntity
 from keep.api.models.action_type import ActionType
 from keep.api.models.alert import AlertStatus
 from keep.api.models.db.alert import AlertAudit, AlertComment
 from keep.api.models.db.tenant import Tenant
+from keep.identitymanager.authenticatedentity import AuthenticatedEntity
 from tests.fixtures.client import client, setup_api_key, test_app  # noqa: F401
 
 COMMENT_ACTION = ActionType.COMMENT.value  # "a comment was added to the alert"
@@ -151,11 +151,7 @@ def test_add_comment_returns_201_and_persists(
     assert entries[0]["id"] == body["id"]
 
     # the row really landed in the alertcomment table
-    rows = (
-        db_session.query(AlertComment)
-        .filter(AlertComment.fingerprint == fp)
-        .all()
-    )
+    rows = db_session.query(AlertComment).filter(AlertComment.fingerprint == fp).all()
     assert len(rows) == 1
     assert rows[0].comment == "please investigate the spike"
     assert rows[0].user_id == SINGLE_TENANT_EMAIL
@@ -507,11 +503,7 @@ def test_author_edits_own_comment(db_session, client, test_app, create_alert):
     assert entries[0]["edited"] is True
 
     # the row was updated in place, not duplicated
-    rows = (
-        db_session.query(AlertComment)
-        .filter(AlertComment.fingerprint == fp)
-        .all()
-    )
+    rows = db_session.query(AlertComment).filter(AlertComment.fingerprint == fp).all()
     assert len(rows) == 1
     assert rows[0].comment == "edited text"
     assert rows[0].edited_at is not None
@@ -540,11 +532,7 @@ def test_author_deletes_own_comment(db_session, client, test_app, create_alert):
     assert response.status_code == 204
 
     # the row is gone from the table
-    rows = (
-        db_session.query(AlertComment)
-        .filter(AlertComment.fingerprint == fp)
-        .all()
-    )
+    rows = db_session.query(AlertComment).filter(AlertComment.fingerprint == fp).all()
     assert rows == []
 
     # and from the thread
@@ -867,9 +855,10 @@ def test_fingerprint_with_slashes_is_supported(
 def _delete_concurrently(comment_id):
     """Delete the comment row through a separate session, as another
     request would between our lookup and our write."""
-    import keep.api.core.db as keep_db
     from sqlalchemy import delete as sa_delete
     from sqlmodel import Session
+
+    import keep.api.core.db as keep_db
 
     with Session(keep_db.engine) as other_session:
         other_session.execute(
@@ -985,9 +974,7 @@ def test_deleted_comment_text_is_not_retained(
     _edit_comment(client, fp, comment_id, "secret-squirrel-text-v2")
     assert _delete_comment(client, fp, comment_id).status_code == 204
 
-    echoes = (
-        db_session.query(AlertAudit).filter(AlertAudit.fingerprint == fp).all()
-    )
+    echoes = db_session.query(AlertAudit).filter(AlertAudit.fingerprint == fp).all()
     for row in echoes:
         assert "secret-squirrel-text" not in (row.description or "")
     comment_echo = next(r for r in echoes if r.action == COMMENT_ACTION)

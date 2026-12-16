@@ -45,18 +45,26 @@ def _backfill_comment_ids(conn) -> None:
     than the creation time and cannot be attributed safely - they are
     left with comment_id = NULL (documented in docs/alert-comments.md).
     """
-    comments = conn.execute(
-        sa.text(
-            "SELECT id, tenant_id, fingerprint, user_id, created_at "
-            "FROM alertcomment"
+    comments = (
+        conn.execute(
+            sa.text(
+                "SELECT id, tenant_id, fingerprint, user_id, created_at "
+                "FROM alertcomment"
+            )
         )
-    ).mappings().all()
-    audits = conn.execute(
-        sa.text(
-            "SELECT id, tenant_id, fingerprint, user_id, timestamp, action "
-            "FROM alertaudit WHERE comment_id IS NULL"
+        .mappings()
+        .all()
+    )
+    audits = (
+        conn.execute(
+            sa.text(
+                "SELECT id, tenant_id, fingerprint, user_id, timestamp, action "
+                "FROM alertaudit WHERE comment_id IS NULL"
+            )
         )
-    ).mappings().all()
+        .mappings()
+        .all()
+    )
 
     def _as_datetime(value):
         if isinstance(value, datetime):
@@ -90,7 +98,9 @@ def _backfill_comment_ids(conn) -> None:
                 continue
             if audit["user_id"] != comment["user_id"]:
                 continue
-            delta = abs((_as_datetime(audit["timestamp"]) - comment_time).total_seconds())
+            delta = abs(
+                (_as_datetime(audit["timestamp"]) - comment_time).total_seconds()
+            )
             if delta > 5:
                 continue
             conn.execute(
