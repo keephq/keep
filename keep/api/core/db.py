@@ -3784,6 +3784,31 @@ def get_alert_audit(
     return result
 
 
+def get_alert_comments(
+    tenant_id: str, fingerprint: str, limit: int = 50, offset: int = 0
+) -> List[AlertComment]:
+    with Session(engine) as session:
+        query = (
+            select(AlertComment)
+            .where(AlertComment.tenant_id == tenant_id)
+            .where(AlertComment.fingerprint == fingerprint)
+            .order_by(AlertComment.created_at.asc(), AlertComment.id)
+            .offset(offset)
+            .limit(limit)
+        )
+        return session.execute(query).scalars().all()
+
+
+def get_alert_comment_by_id(tenant_id: str, comment_id: UUID) -> Optional[AlertComment]:
+    with Session(engine) as session:
+        query = (
+            select(AlertComment)
+            .where(AlertComment.tenant_id == tenant_id)
+            .where(AlertComment.id == comment_id)
+        )
+        return session.execute(query).scalars().first()
+
+
 def get_alert_comments_count_by_fingerprint(
     tenant_id: str, fingerprints: List[str]
 ) -> dict[str, int]:
@@ -3791,29 +3816,12 @@ def get_alert_comments_count_by_fingerprint(
         return {}
     with Session(engine) as session:
         rows = session.execute(
-            select(AlertAudit.fingerprint, func.count())
-            .where(AlertAudit.tenant_id == tenant_id)
-            .where(AlertAudit.fingerprint.in_(fingerprints))
-            .where(AlertAudit.action == ActionType.COMMENT.value)
-            .group_by(AlertAudit.fingerprint)
+            select(AlertComment.fingerprint, func.count())
+            .where(AlertComment.tenant_id == tenant_id)
+            .where(AlertComment.fingerprint.in_(fingerprints))
+            .group_by(AlertComment.fingerprint)
         ).all()
     return {fingerprint: count for fingerprint, count in rows}
-
-
-def get_alert_audit_comments(
-    tenant_id: str, fingerprint: str, limit: int = 50, offset: int = 0
-) -> List[AlertAudit]:
-    with Session(engine) as session:
-        query = (
-            select(AlertAudit)
-            .where(AlertAudit.tenant_id == tenant_id)
-            .where(AlertAudit.fingerprint == fingerprint)
-            .where(AlertAudit.action == ActionType.COMMENT.value)
-            .order_by(AlertAudit.timestamp.asc(), AlertAudit.id)
-            .offset(offset)
-            .limit(limit)
-        )
-        return session.execute(query).scalars().all()
 
 
 def get_incidents_meta_for_tenant(tenant_id: str) -> dict:

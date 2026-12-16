@@ -8,11 +8,21 @@ import os
 import time
 from concurrent.futures import Future, ThreadPoolExecutor
 from copy import deepcopy
+from datetime import datetime
 from typing import List, Optional
+from uuid import UUID
 
 import celpy
 from arq import ArqRedis
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request
+from fastapi import (
+    APIRouter,
+    BackgroundTasks,
+    Depends,
+    HTTPException,
+    Query,
+    Request,
+    Response,
+)
 from fastapi.responses import JSONResponse
 from pusher import Pusher
 from sqlalchemy_utils import UUIDType
@@ -35,8 +45,9 @@ from keep.api.core.db import (
 from keep.api.core.db import dismiss_error_alerts as dismiss_error_alerts_db
 from keep.api.core.db import enrich_alerts_with_incidents
 from keep.api.core.db import get_alert_audit as get_alert_audit_db
+from keep.api.core.db import get_alert_comment_by_id
+from keep.api.core.db import get_alert_comments as get_alert_comments_db
 from keep.api.core.db import (
-    get_alert_audit_comments,
     get_alerts_by_fingerprint,
     get_alerts_by_ids,
     get_alerts_metrics_by_provider,
@@ -56,6 +67,7 @@ from keep.api.core.metrics import running_tasks_by_process_gauge, running_tasks_
 from keep.api.models.action_type import ActionType
 from keep.api.models.alert import (
     AddAlertCommentRequestBody,
+    AlertCommentDto,
     AlertDto,
     AlertErrorDto,
     AlertStatus,
@@ -67,6 +79,7 @@ from keep.api.models.alert import (
     UnEnrichAlertRequestBody,
 )
 from keep.api.models.alert_audit import AlertAuditDto
+from keep.api.models.db.alert import AlertComment
 from keep.api.models.db.incident import IncidentStatus
 from keep.api.models.db.rule import ResolveOn
 from keep.api.models.facet import FacetOptionsQueryDto
@@ -80,6 +93,7 @@ from keep.api.utils.enrichment_helpers import convert_db_alerts_to_dto_alerts
 from keep.api.utils.time_stamp_helpers import get_time_stamp_filter
 from keep.identitymanager.authenticatedentity import AuthenticatedEntity
 from keep.identitymanager.identitymanagerfactory import IdentityManagerFactory
+from keep.identitymanager.rbac import Roles
 from keep.providers.providers_factory import ProvidersFactory
 from keep.searchengine.searchengine import SearchEngine
 from keep.workflowmanager.workflowmanager import WorkflowManager
@@ -1410,7 +1424,7 @@ def get_alert_comments(
     authenticated_entity: AuthenticatedEntity = Depends(
         IdentityManagerFactory.get_auth_verifier(["read:alert"])
     ),
-) -> list[AlertAuditDto]:
+) -> list[AlertCommentDto]:
     tenant_id = authenticated_entity.tenant_id
     logger.info(
         "Fetching alert comments",
@@ -1423,10 +1437,8 @@ def get_alert_comments(
     if not alerts:
         raise HTTPException(status_code=404, detail="Alert not found")
 
-    comments = get_alert_audit_comments(
-        tenant_id, fingerprint, limit=limit, offset=offset
-    )
-    return [AlertAuditDto.from_orm(comment) for comment in comments]
+    comments = get_alert_comments_db(tenant_id, fingerprint, limit=limit, offset=offset)
+    return [AlertCommentDto.from_orm(comment) for comment in comments]
 
 
 @router.post(
@@ -1442,7 +1454,7 @@ def add_alert_comment(
     ),
     pusher_client: Pusher = Depends(get_pusher_client),
     session: Session = Depends(get_session),
-) -> AlertAuditDto:
+) -> AlertCommentDto:
     tenant_id = authenticated_entity.tenant_id
     text = comment_request.comment.strip()
     if not text or len(text) > 4096:
@@ -1461,7 +1473,18 @@ def add_alert_comment(
     if not alerts:
         raise HTTPException(status_code=404, detail="Alert not found")
 
-    audit = add_audit(
+    alert_comment = AlertComment(
+        tenant_id=tenant_id,
+        fingerprint=fingerprint,
+        comment=text,
+        user_id=authenticated_entity.email,
+    )
+    session.add(alert_comment)
+    session.commit()
+    session.refresh(alert_comment)
+
+    # dual-write an audit echo so the alert timeline reflects the comment
+    add_audit(
         tenant_id,
         fingerprint,
         authenticated_entity.email,
@@ -1471,7 +1494,6 @@ def add_alert_comment(
         commit=False,
     )
     session.commit()
-    session.refresh(audit)
 
     if pusher_client:
         pusher_client.trigger(
@@ -1480,7 +1502,140 @@ def add_alert_comment(
             {"fingerprint": fingerprint},
         )
 
-    return AlertAuditDto.from_orm(audit)
+    return AlertCommentDto.from_orm(alert_comment)
+
+
+@router.patch(
+    "/{fingerprint}/comments/{comment_id}",
+    description="Edit an alert comment",
+)
+def edit_alert_comment(
+    fingerprint: str,
+    comment_id: UUID,
+    comment_request: AddAlertCommentRequestBody,
+    authenticated_entity: AuthenticatedEntity = Depends(
+        IdentityManagerFactory.get_auth_verifier(["read:alert"])  # also NOC
+    ),
+    pusher_client: Pusher = Depends(get_pusher_client),
+    session: Session = Depends(get_session),
+) -> AlertCommentDto:
+    tenant_id = authenticated_entity.tenant_id
+    logger.info(
+        "Editing alert comment",
+        extra={
+            "fingerprint": fingerprint,
+            "tenant_id": tenant_id,
+            "comment_id": str(comment_id),
+            "editor": authenticated_entity.email,
+        },
+    )
+    alert_comment = get_alert_comment_by_id(tenant_id, comment_id)
+    if not alert_comment or alert_comment.fingerprint != fingerprint:
+        raise HTTPException(status_code=404, detail="Comment not found")
+
+    is_author_or_admin = (
+        authenticated_entity.email == alert_comment.user_id
+        or authenticated_entity.role == Roles.ADMIN.value
+    )
+    if not is_author_or_admin:
+        raise HTTPException(
+            status_code=403,
+            detail="Only the comment author or an admin can modify this comment",
+        )
+
+    text = comment_request.comment.strip()
+    if not text or len(text) > 4096:
+        raise HTTPException(
+            status_code=400, detail="Comment must be between 1 and 4096 characters"
+        )
+
+    alert_comment.comment = text
+    alert_comment.edited_at = datetime.utcnow()
+    session.commit()
+    session.refresh(alert_comment)
+
+    # dual-write an audit echo so the alert timeline reflects the edit
+    add_audit(
+        tenant_id,
+        fingerprint,
+        authenticated_entity.email,
+        ActionType.COMMENT_EDIT,
+        f"Comment edited by {authenticated_entity.email} - {text}",
+        session=session,
+        commit=False,
+    )
+    session.commit()
+
+    if pusher_client:
+        pusher_client.trigger(
+            f"private-{tenant_id}",
+            "alert-comment",
+            {"fingerprint": fingerprint},
+        )
+
+    return AlertCommentDto.from_orm(alert_comment)
+
+
+@router.delete(
+    "/{fingerprint}/comments/{comment_id}",
+    description="Delete an alert comment",
+)
+def delete_alert_comment(
+    fingerprint: str,
+    comment_id: UUID,
+    authenticated_entity: AuthenticatedEntity = Depends(
+        IdentityManagerFactory.get_auth_verifier(["read:alert"])  # also NOC
+    ),
+    pusher_client: Pusher = Depends(get_pusher_client),
+    session: Session = Depends(get_session),
+) -> Response:
+    tenant_id = authenticated_entity.tenant_id
+    logger.info(
+        "Deleting alert comment",
+        extra={
+            "fingerprint": fingerprint,
+            "tenant_id": tenant_id,
+            "comment_id": str(comment_id),
+            "deleter": authenticated_entity.email,
+        },
+    )
+    alert_comment = get_alert_comment_by_id(tenant_id, comment_id)
+    if not alert_comment or alert_comment.fingerprint != fingerprint:
+        raise HTTPException(status_code=404, detail="Comment not found")
+
+    is_author_or_admin = (
+        authenticated_entity.email == alert_comment.user_id
+        or authenticated_entity.role == Roles.ADMIN.value
+    )
+    if not is_author_or_admin:
+        raise HTTPException(
+            status_code=403,
+            detail="Only the comment author or an admin can modify this comment",
+        )
+
+    session.delete(alert_comment)
+    session.commit()
+
+    # dual-write an audit echo so the alert timeline reflects the deletion
+    add_audit(
+        tenant_id,
+        fingerprint,
+        authenticated_entity.email,
+        ActionType.UNCOMMENT,
+        f"Comment deleted by {authenticated_entity.email}",
+        session=session,
+        commit=False,
+    )
+    session.commit()
+
+    if pusher_client:
+        pusher_client.trigger(
+            f"private-{tenant_id}",
+            "alert-comment",
+            {"fingerprint": fingerprint},
+        )
+
+    return Response(status_code=204)
 
 
 @router.get("/quality/metrics", description="Get alert quality")

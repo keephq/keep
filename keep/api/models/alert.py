@@ -374,6 +374,28 @@ class AddAlertCommentRequestBody(BaseModel):
     comment: str
 
 
+class AlertCommentDto(BaseModel):
+    id: uuid.UUID
+    fingerprint: str
+    user_id: str
+    comment: str
+    created_at: datetime.datetime
+    edited_at: Optional[datetime.datetime] = None
+    edited: bool = False
+
+    @classmethod
+    def from_orm(cls, alert_comment) -> "AlertCommentDto":
+        return cls(
+            id=alert_comment.id,
+            fingerprint=alert_comment.fingerprint,
+            user_id=alert_comment.user_id,
+            comment=alert_comment.comment,
+            created_at=alert_comment.created_at,
+            edited_at=alert_comment.edited_at,
+            edited=alert_comment.edited_at is not None,
+        )
+
+
 class EnrichAlertRequestBody(BaseModel):
     enrichments: dict[str, str]
     fingerprint: str

@@ -1,6 +1,6 @@
 import logging
 from datetime import datetime
-from typing import List
+from typing import List, Optional
 from uuid import UUID, uuid4
 
 from pydantic import PrivateAttr
@@ -358,4 +358,25 @@ class CommentMention(SQLModel, table=True):
         Index("ix_comment_mention_mentioned_user_id", "mentioned_user_id"),
         Index("ix_comment_mention_tenant_id", "tenant_id"),
         UniqueConstraint("comment_id", "mentioned_user_id", name="uq_comment_mention"),
+    )
+
+
+class AlertComment(SQLModel, table=True):
+    """A user comment on an alert, stored in its own dedicated table."""
+
+    id: UUID = Field(default_factory=uuid4, primary_key=True)
+    fingerprint: str = Field(nullable=False)
+    tenant_id: str = Field(foreign_key="tenant.id", nullable=False)
+    comment: str = Field(sa_column=Column(TEXT))
+    user_id: str = Field(nullable=False)
+    created_at: datetime = Field(default_factory=datetime.utcnow, nullable=False)
+    edited_at: Optional[datetime] = Field(default=None, nullable=True)
+
+    __table_args__ = (
+        Index(
+            "ix_alert_comment_tenant_fp_created",
+            "tenant_id",
+            "fingerprint",
+            "created_at",
+        ),
     )
