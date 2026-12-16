@@ -20,6 +20,7 @@ interface Props {
   isAsyncLoading: boolean;
   setTicketModalAlert: (alert: AlertDto | null) => void;
   setNoteModalAlert: (alert: AlertDto | null) => void;
+  setCommentsModalAlert: (alert: AlertDto | null) => void;
   setRunWorkflowModalAlert: (alert: AlertDto | null) => void;
   setDismissModalAlert: (alert: AlertDto[] | null) => void;
   setChangeStatusAlert: (alert: AlertDto | null) => void;
@@ -38,6 +39,7 @@ export default function AlertTableTabPanelServerSide({
   isAsyncLoading,
   setTicketModalAlert,
   setNoteModalAlert,
+  setCommentsModalAlert,
   setRunWorkflowModalAlert,
   setDismissModalAlert,
   setChangeStatusAlert,
@@ -73,6 +75,7 @@ export default function AlertTableTabPanelServerSide({
     isMenuDisplayed: true,
     setTicketModalAlert: setTicketModalAlert,
     setNoteModalAlert: setNoteModalAlert,
+    setCommentsModalAlert: setCommentsModalAlert,
     setRunWorkflowModalAlert: setRunWorkflowModalAlert,
     setDismissModalAlert: setDismissModalAlert,
     setChangeStatusAlert: setChangeStatusAlert,
@@ -99,6 +102,7 @@ export default function AlertTableTabPanelServerSide({
       setRunWorkflowModalAlert={setRunWorkflowModalAlert}
       setDismissModalAlert={setDismissModalAlert}
       setChangeStatusAlert={setChangeStatusAlert}
+      setCommentsModalAlert={setCommentsModalAlert}
       onReload={onReload}
       onQueryChange={onQueryChange}
     />

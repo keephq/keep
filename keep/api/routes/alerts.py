@@ -8,13 +8,26 @@ import os
 import time
 from concurrent.futures import Future, ThreadPoolExecutor
 from copy import deepcopy
+from datetime import datetime
 from typing import List, Optional
+from uuid import UUID
 
 import celpy
 from arq import ArqRedis
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request
+from fastapi import (
+    APIRouter,
+    BackgroundTasks,
+    Depends,
+    HTTPException,
+    Query,
+    Request,
+    Response,
+)
 from fastapi.responses import JSONResponse
 from pusher import Pusher
+from sqlalchemy import delete as sa_delete
+from sqlalchemy import update as sa_update
+from sqlalchemy.orm.exc import StaleDataError
 from sqlalchemy_utils import UUIDType
 from sqlmodel import Session
 
@@ -29,9 +42,14 @@ from keep.api.core.alerts import (
 )
 from keep.api.core.cel_to_sql.sql_providers.base import CelToSqlException
 from keep.api.core.config import config
+from keep.api.core.db import (
+    add_audit,
+)
 from keep.api.core.db import dismiss_error_alerts as dismiss_error_alerts_db
 from keep.api.core.db import enrich_alerts_with_incidents
 from keep.api.core.db import get_alert_audit as get_alert_audit_db
+from keep.api.core.db import get_alert_comment_by_id
+from keep.api.core.db import get_alert_comments as get_alert_comments_db
 from keep.api.core.db import (
     get_alerts_by_fingerprint,
     get_alerts_by_ids,
@@ -51,6 +69,8 @@ from keep.api.core.elastic import ElasticClient
 from keep.api.core.metrics import running_tasks_by_process_gauge, running_tasks_gauge
 from keep.api.models.action_type import ActionType
 from keep.api.models.alert import (
+    AddAlertCommentRequestBody,
+    AlertCommentDto,
     AlertDto,
     AlertErrorDto,
     AlertStatus,
@@ -62,6 +82,7 @@ from keep.api.models.alert import (
     UnEnrichAlertRequestBody,
 )
 from keep.api.models.alert_audit import AlertAuditDto
+from keep.api.models.db.alert import AlertAudit, AlertComment
 from keep.api.models.db.incident import IncidentStatus
 from keep.api.models.db.rule import ResolveOn
 from keep.api.models.facet import FacetOptionsQueryDto
@@ -75,6 +96,7 @@ from keep.api.utils.enrichment_helpers import convert_db_alerts_to_dto_alerts
 from keep.api.utils.time_stamp_helpers import get_time_stamp_filter
 from keep.identitymanager.authenticatedentity import AuthenticatedEntity
 from keep.identitymanager.identitymanagerfactory import IdentityManagerFactory
+from keep.identitymanager.rbac import Roles
 from keep.providers.providers_factory import ProvidersFactory
 from keep.searchengine.searchengine import SearchEngine
 from keep.workflowmanager.workflowmanager import WorkflowManager
@@ -231,7 +253,7 @@ def query_alerts(
 
     db_alerts = enrich_alerts_with_incidents(tenant_id, db_alerts)
     enriched_alerts_dto = convert_db_alerts_to_dto_alerts(
-        db_alerts, with_incidents=True
+        db_alerts, with_incidents=True, with_comments_count=True
     )
     logger.info(
         "Fetched alerts from DB",
@@ -268,7 +290,9 @@ def get_all_alerts(
         },
     )
     db_alerts = get_last_alerts(tenant_id=tenant_id, limit=limit)
-    enriched_alerts_dto = convert_db_alerts_to_dto_alerts(db_alerts)
+    enriched_alerts_dto = convert_db_alerts_to_dto_alerts(
+        db_alerts, with_comments_count=True
+    )
     logger.info(
         "Fetched alerts from DB",
         extra={
@@ -297,7 +321,9 @@ def get_alerts_by_fingerprints_batch(
 
     db_alerts = get_alerts_by_ids(tenant_id, alert_ids)
     db_alerts = enrich_alerts_with_incidents(tenant_id, db_alerts)
-    return convert_db_alerts_to_dto_alerts(db_alerts, with_incidents=True)
+    return convert_db_alerts_to_dto_alerts(
+        db_alerts, with_incidents=True, with_comments_count=True
+    )
 
 
 @router.get("/{fingerprint}/history", description="Get alert history")
@@ -1388,6 +1414,299 @@ def get_alert_audit(
 
     grouped_events = AlertAuditDto.from_orm_list(alert_audit)
     return grouped_events
+
+
+def _trigger_comment_realtime_update(
+    pusher_client: Optional[Pusher], tenant_id: str, fingerprint: str
+) -> None:
+    """Notify websocket subscribers that a comment thread changed.
+
+    Reuses the existing "poll-alerts" event so the UI polling hook
+    refetches the thread and the comment counter without a new
+    subscription. Realtime failures are logged and swallowed: the
+    change is already committed and clients fall back to polling.
+    """
+    if not pusher_client:
+        return
+    try:
+        pusher_client.trigger(
+            f"private-{tenant_id}",
+            "poll-alerts",
+            {"fingerprints": fingerprints_for_poll_payload([fingerprint])},
+        )
+    except Exception:
+        logger.warning(
+            "Failed to push realtime comment update",
+            extra={"tenant_id": tenant_id, "fingerprint": fingerprint},
+            exc_info=True,
+        )
+
+
+def _raise_comment_gone(tenant_id: str, comment_id: UUID) -> None:
+    """Raise 404 if the comment disappeared, 409 if it changed concurrently.
+
+    Called after a StaleDataError: the UPDATE/DELETE emitted by the request
+    transaction matched no rows, meaning another request modified or deleted
+    the comment in the meantime."""
+    if get_alert_comment_by_id(tenant_id, comment_id) is None:
+        raise HTTPException(status_code=404, detail="Comment not found")
+    raise HTTPException(
+        status_code=409,
+        detail="Comment was modified concurrently, please retry",
+    )
+
+
+@router.get(
+    "/{fingerprint:path}/comments",
+    description="Get alert comments",
+)
+def get_alert_comments(
+    fingerprint: str,
+    limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0),
+    order: str = Query("asc", pattern="^(asc|desc)$"),
+    authenticated_entity: AuthenticatedEntity = Depends(
+        IdentityManagerFactory.get_auth_verifier(["read:alert"])
+    ),
+) -> list[AlertCommentDto]:
+    tenant_id = authenticated_entity.tenant_id
+    logger.info(
+        "Fetching alert comments",
+        extra={
+            "fingerprint": fingerprint,
+            "tenant_id": tenant_id,
+        },
+    )
+    alerts = get_alerts_by_fingerprint(tenant_id, fingerprint, limit=1)
+    if not alerts:
+        raise HTTPException(status_code=404, detail="Alert not found")
+
+    comments = get_alert_comments_db(
+        tenant_id, fingerprint, limit=limit, offset=offset, order=order
+    )
+    return [AlertCommentDto.from_orm(comment) for comment in comments]
+
+
+@router.post(
+    "/{fingerprint:path}/comments",
+    description="Add a comment to an alert",
+    status_code=201,
+)
+def add_alert_comment(
+    fingerprint: str,
+    comment_request: AddAlertCommentRequestBody,
+    authenticated_entity: AuthenticatedEntity = Depends(
+        IdentityManagerFactory.get_auth_verifier(["read:alert"])  # also NOC
+    ),
+    pusher_client: Pusher = Depends(get_pusher_client),
+    session: Session = Depends(get_session),
+) -> AlertCommentDto:
+    tenant_id = authenticated_entity.tenant_id
+    text = comment_request.comment.strip()
+    if not text or len(text) > 4096:
+        raise HTTPException(
+            status_code=400, detail="Comment must be between 1 and 4096 characters"
+        )
+    logger.info(
+        "Adding comment to alert",
+        extra={
+            "fingerprint": fingerprint,
+            "tenant_id": tenant_id,
+            "commenter": authenticated_entity.email,
+        },
+    )
+    alerts = get_alerts_by_fingerprint(tenant_id, fingerprint, limit=1)
+    if not alerts:
+        raise HTTPException(status_code=404, detail="Alert not found")
+
+    alert_comment = AlertComment(
+        tenant_id=tenant_id,
+        fingerprint=fingerprint,
+        comment=text,
+        user_id=authenticated_entity.email,
+    )
+    session.add(alert_comment)
+    # flush so defaults (id, created_at) are populated before the DTO is built
+    session.flush()
+
+    # dual-write an audit echo so the alert timeline reflects the comment;
+    # the comment row and the echo are committed in a single transaction
+    add_audit(
+        tenant_id,
+        fingerprint,
+        authenticated_entity.email,
+        ActionType.COMMENT,
+        text,
+        session=session,
+        commit=False,
+        comment_id=alert_comment.id,
+    )
+    session.commit()
+    session.refresh(alert_comment)
+
+    _trigger_comment_realtime_update(pusher_client, tenant_id, fingerprint)
+
+    return AlertCommentDto.from_orm(alert_comment)
+
+
+@router.patch(
+    "/{fingerprint:path}/comments/{comment_id}",
+    description="Edit an alert comment",
+)
+def edit_alert_comment(
+    fingerprint: str,
+    comment_id: UUID,
+    comment_request: AddAlertCommentRequestBody,
+    authenticated_entity: AuthenticatedEntity = Depends(
+        IdentityManagerFactory.get_auth_verifier(["read:alert"])  # also NOC
+    ),
+    pusher_client: Pusher = Depends(get_pusher_client),
+    session: Session = Depends(get_session),
+) -> AlertCommentDto:
+    tenant_id = authenticated_entity.tenant_id
+    logger.info(
+        "Editing alert comment",
+        extra={
+            "fingerprint": fingerprint,
+            "tenant_id": tenant_id,
+            "comment_id": str(comment_id),
+            "editor": authenticated_entity.email,
+        },
+    )
+    alert_comment = get_alert_comment_by_id(tenant_id, comment_id, session=session)
+    if not alert_comment or alert_comment.fingerprint != fingerprint:
+        raise HTTPException(status_code=404, detail="Comment not found")
+
+    is_author_or_admin = (
+        authenticated_entity.email == alert_comment.user_id
+        or authenticated_entity.role == Roles.ADMIN.value
+    )
+    if not is_author_or_admin:
+        raise HTTPException(
+            status_code=403,
+            detail="Only the comment author or an admin can modify this comment",
+        )
+
+    text = comment_request.comment.strip()
+    if not text or len(text) > 4096:
+        raise HTTPException(
+            status_code=400, detail="Comment must be between 1 and 4096 characters"
+        )
+
+    # the comment is attached to the request session, so the update and the
+    # audit echo are one transaction; a concurrent delete surfaces at flush
+    # time as a rowcount mismatch (StaleDataError) instead of a silent or
+    # half-applied write
+    alert_comment.comment = text
+    alert_comment.edited_at = datetime.utcnow()
+
+    # dual-write an audit echo so the alert timeline reflects the edit;
+    # the comment row and the echo are committed in a single transaction
+    try:
+        session.flush()
+        add_audit(
+            tenant_id,
+            fingerprint,
+            authenticated_entity.email,
+            ActionType.COMMENT_EDIT,
+            f"Comment edited by {authenticated_entity.email} - {text}",
+            session=session,
+            commit=False,
+            comment_id=alert_comment.id,
+        )
+        session.commit()
+    except StaleDataError:
+        session.rollback()
+        _raise_comment_gone(tenant_id, comment_id)
+    session.refresh(alert_comment)
+
+    _trigger_comment_realtime_update(pusher_client, tenant_id, fingerprint)
+
+    return AlertCommentDto.from_orm(alert_comment)
+
+
+@router.delete(
+    "/{fingerprint:path}/comments/{comment_id}",
+    description="Delete an alert comment",
+    status_code=204,
+)
+def delete_alert_comment(
+    fingerprint: str,
+    comment_id: UUID,
+    authenticated_entity: AuthenticatedEntity = Depends(
+        IdentityManagerFactory.get_auth_verifier(["read:alert"])  # also NOC
+    ),
+    pusher_client: Pusher = Depends(get_pusher_client),
+    session: Session = Depends(get_session),
+) -> Response:
+    tenant_id = authenticated_entity.tenant_id
+    logger.info(
+        "Deleting alert comment",
+        extra={
+            "fingerprint": fingerprint,
+            "tenant_id": tenant_id,
+            "comment_id": str(comment_id),
+            "deleter": authenticated_entity.email,
+        },
+    )
+    alert_comment = get_alert_comment_by_id(tenant_id, comment_id, session=session)
+    if not alert_comment or alert_comment.fingerprint != fingerprint:
+        raise HTTPException(status_code=404, detail="Comment not found")
+
+    is_author_or_admin = (
+        authenticated_entity.email == alert_comment.user_id
+        or authenticated_entity.role == Roles.ADMIN.value
+    )
+    if not is_author_or_admin:
+        raise HTTPException(
+            status_code=403,
+            detail="Only the comment author or an admin can modify this comment",
+        )
+
+    # retention: the text of a deleted comment is not kept anywhere. Mask
+    # the text in this comment's audit echoes (COMMENT/COMMENT_EDIT) so the
+    # timeline keeps only who/when, then remove the row itself and write the
+    # UNCOMMENT echo - all in one transaction.
+    session.execute(
+        sa_update(AlertAudit)
+        .where(
+            AlertAudit.tenant_id == tenant_id,
+            AlertAudit.comment_id == comment_id,
+        )
+        .values(description="")
+    )
+
+    # dual-write an audit echo so the alert timeline reflects the deletion;
+    # the comment row and the echo are committed in a single transaction.
+    # The row is removed with a conditional DELETE and its rowcount checked:
+    # SQLAlchemy only warns (never raises) when a 0-row ORM DELETE is
+    # flushed, so a concurrent delete would otherwise be reported as 204.
+    result = session.execute(
+        sa_delete(AlertComment).where(
+            AlertComment.tenant_id == tenant_id,
+            AlertComment.id == comment_id,
+        )
+    )
+    if result.rowcount == 0:
+        # the comment is gone between the lookup and the write
+        session.rollback()
+        _raise_comment_gone(tenant_id, comment_id)
+    session.flush()
+    add_audit(
+        tenant_id,
+        fingerprint,
+        authenticated_entity.email,
+        ActionType.UNCOMMENT,
+        f"Comment deleted by {authenticated_entity.email}",
+        session=session,
+        commit=False,
+        comment_id=comment_id,
+    )
+    session.commit()
+
+    _trigger_comment_realtime_update(pusher_client, tenant_id, fingerprint)
+
+    return Response(status_code=204)
 
 
 @router.get("/quality/metrics", description="Get alert quality")

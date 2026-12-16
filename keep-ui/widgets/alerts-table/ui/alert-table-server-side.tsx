@@ -113,6 +113,7 @@ interface Props {
   setRunWorkflowModalAlert?: (alert: AlertDto) => void;
   setDismissModalAlert?: (alert: AlertDto[] | null) => void;
   setChangeStatusAlert?: (alert: AlertDto) => void;
+  setCommentsModalAlert?: (alert: AlertDto | null) => void;
   onReload?: (query: AlertsQuery) => void;
   onQueryChange?: (query: AlertsTableDataQuery) => void;
 }
@@ -133,6 +134,7 @@ export function AlertTableServerSide({
   setRunWorkflowModalAlert,
   setDismissModalAlert,
   setChangeStatusAlert,
+  setCommentsModalAlert,
   onReload,
   onQueryChange,
 }: Props) {
@@ -242,6 +244,19 @@ export function AlertTableServerSide({
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
   const [isIncidentSelectorOpen, setIsIncidentSelectorOpen] =
     useState<boolean>(false);
+
+  // The sidebar must reflect the live alert DTO (e.g. comments_count after a
+  // comment is added from the modal), not the snapshot captured at row click:
+  // fall back to the snapshot when the row left the current page.
+  const sidebarAlert = useMemo(() => {
+    if (!selectedAlert) {
+      return null;
+    }
+    return (
+      alerts.find((alert) => alert.fingerprint === selectedAlert.fingerprint) ??
+      selectedAlert
+    );
+  }, [alerts, selectedAlert]);
 
   const leftPinnedColumns = noisyAlertsEnabled
     ? ["severity", "checkbox", "status", "source", "noise"]
@@ -766,11 +781,17 @@ export function AlertTableServerSide({
 
       <AlertSidebar
         isOpen={isSidebarOpen}
-        toggle={() => setIsSidebarOpen(false)}
-        alert={selectedAlert}
+        toggle={() => {
+          setIsSidebarOpen(false);
+          // SB-05: closing the sidebar also closes a comments modal that was
+          // opened from the sidebar
+          setCommentsModalAlert?.(null);
+        }}
+        alert={sidebarAlert}
         setRunWorkflowModalAlert={setRunWorkflowModalAlert}
         setDismissModalAlert={setDismissModalAlert}
         setChangeStatusAlert={setChangeStatusAlert}
+        setCommentsModalAlert={setCommentsModalAlert}
         setIsIncidentSelectorOpen={() => {
           if (selectedAlert) {
             table

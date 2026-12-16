@@ -1260,6 +1260,7 @@ def add_audit(
     description: str,
     session: Session = None,
     commit: bool = True,
+    comment_id: Optional[UUID] = None,
 ) -> AlertAudit:
     with existed_or_new_session(session) as session:
         audit = AlertAudit(
@@ -1268,6 +1269,7 @@ def add_audit(
             user_id=user_id,
             action=action.value,
             description=description,
+            comment_id=comment_id,
         )
         session.add(audit)
         if commit:
@@ -3782,6 +3784,70 @@ def get_alert_audit(
         result = session.execute(query).scalars().all()
 
     return result
+
+
+def get_alert_comments(
+    tenant_id: str,
+    fingerprint: str,
+    limit: int = 50,
+    offset: int = 0,
+    order: str = "asc",
+) -> List[AlertComment]:
+    """Comments of one alert thread.
+
+    order="desc" returns the newest page first (oldest of the page last),
+    which lets the UI load the tail of a long thread and page towards
+    older entries without knowing the total count.
+    """
+    with Session(engine) as session:
+        order_by = (
+            [AlertComment.created_at.desc(), AlertComment.id.desc()]
+            if order == "desc"
+            else [AlertComment.created_at.asc(), AlertComment.id]
+        )
+        query = (
+            select(AlertComment)
+            .where(AlertComment.tenant_id == tenant_id)
+            .where(AlertComment.fingerprint == fingerprint)
+            .order_by(*order_by)
+            .offset(offset)
+            .limit(limit)
+        )
+        return session.execute(query).scalars().all()
+
+
+def get_alert_comment_by_id(
+    tenant_id: str,
+    comment_id: UUID,
+    session: Optional[Session] = None,
+) -> Optional[AlertComment]:
+    """Load a comment by id.
+
+    When ``session`` is given, the instance stays attached to it so the
+    caller can mutate and commit in the same request transaction.
+    """
+    with existed_or_new_session(session) as session:
+        query = (
+            select(AlertComment)
+            .where(AlertComment.tenant_id == tenant_id)
+            .where(AlertComment.id == comment_id)
+        )
+        return session.execute(query).scalars().first()
+
+
+def get_alert_comments_count_by_fingerprint(
+    tenant_id: str, fingerprints: List[str]
+) -> dict[str, int]:
+    if not fingerprints:
+        return {}
+    with Session(engine) as session:
+        rows = session.execute(
+            select(AlertComment.fingerprint, func.count())
+            .where(AlertComment.tenant_id == tenant_id)
+            .where(AlertComment.fingerprint.in_(fingerprints))
+            .group_by(AlertComment.fingerprint)
+        ).all()
+    return {fingerprint: count for fingerprint, count in rows}
 
 
 def get_incidents_meta_for_tenant(tenant_id: str) -> dict:
