@@ -102,6 +102,7 @@ export default function AlertTableTabPanelServerSide({
       setRunWorkflowModalAlert={setRunWorkflowModalAlert}
       setDismissModalAlert={setDismissModalAlert}
       setChangeStatusAlert={setChangeStatusAlert}
+      setCommentsModalAlert={setCommentsModalAlert}
       onReload={onReload}
       onQueryChange={onQueryChange}
     />
