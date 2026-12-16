@@ -33,11 +33,22 @@ def _discover_jwks_uri(issuer: str) -> str:
 
     The issuer may carry a trailing slash (e.g. Authentik); strip it only for
     URL construction so we never produce a double-slash discovery URL.
+
+    Per OIDC Discovery §4.3, the metadata ``issuer`` must match the configured
+    issuer exactly; reject mismatches early to avoid confusing token-validation
+    errors downstream.
     """
     discovery_url = f"{issuer.rstrip('/')}/.well-known/openid-configuration"
     resp = requests.get(discovery_url, timeout=10, headers={"User-Agent": "keep-api"})
     resp.raise_for_status()
-    jwks_uri = resp.json().get("jwks_uri")
+    doc = resp.json()
+    doc_issuer = doc.get("issuer")
+    if doc_issuer is not None and doc_issuer != issuer:
+        raise Exception(
+            f"Discovery issuer mismatch: configured {issuer!r} != "
+            f"metadata {doc_issuer!r}"
+        )
+    jwks_uri = doc.get("jwks_uri")
     if not jwks_uri:
         raise Exception(
             f"Discovery document at {discovery_url} did not contain jwks_uri"
