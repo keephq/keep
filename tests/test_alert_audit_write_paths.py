@@ -7,14 +7,15 @@ Every audit write path fills the two columns by rule:
   against AlertStatus (invalid values become NULL);
 - the deduplication path marks its "alert enriched" row with
   is_dedup = True; other "alert enriched" rows written by the enrichment
-  path (_enrich_entity) get False;
+  paths (_enrich_entity and batch_enrich) get False;
 - every other path leaves both columns NULL.
 
 Covers the write sites: process_event (TIGGERED /
-AUTOMATIC_RESOLVE / DEDUPLICATED + the dedup enrichment row) and
-_enrich_entity (status changes through /alerts/enrich by user and by API
-key, generic enrichment, the note enrichment (COMMENT)), plus the assign
-route (ACKNOWLEDGE). Modeled on tests/test_alert_audit.py: NO_AUTH single
+AUTOMATIC_RESOLVE / DEDUPLICATED + the dedup enrichment row), _enrich_entity
+(status changes through /alerts/enrich by user and by API key, generic
+enrichment), batch_enrich (same classification rules as _enrich_entity, both
+its insert and update branches), the note enrichment (COMMENT) and the
+assign route (ACKNOWLEDGE). Modeled on tests/test_alert_audit.py: NO_AUTH single
 tenant app, in-memory sqlite via the db_session fixture, fingerprints unique
 per test.
 """
@@ -26,10 +27,12 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from keep.api.bl.enrichments_bl import EnrichmentsBl
+from keep.api.core import db as core_db
 from keep.api.core.dependencies import SINGLE_TENANT_UUID
 from keep.api.models.action_type import ActionType
 from keep.api.models.alert import AlertStatus
-from keep.api.models.db.alert import AlertAudit, AlertDeduplicationRule
+from keep.api.models.alert_audit_groups import build_groups_filter
+from keep.api.models.db.alert import AlertAudit, AlertDeduplicationRule, AlertEnrichment
 from keep.identitymanager.authenticatedentity import AuthenticatedEntity
 from tests.fixtures.client import client, setup_api_key, test_app  # noqa: F401
 
@@ -81,6 +84,54 @@ def _enrich(client, fingerprint, enrichments, headers):
         headers=headers,
         json={"enrichments": enrichments, "fingerprint": fingerprint},
     )
+
+
+def _seed_existing_enrichment(db_session, fingerprint):
+    """Create the AlertEnrichment row for the update branch of db.batch_enrich
+    (the branch taken when the fingerprint already has an enrichment)."""
+    db_session.add(
+        AlertEnrichment(
+            tenant_id=SINGLE_TENANT_UUID,
+            alert_fingerprint=fingerprint,
+            enrichments={"environment": "prod"},
+        )
+    )
+    db_session.commit()
+
+
+def _batch_enrich(db_session, fingerprint, enrichments, action_type):
+    """Drive db.batch_enrich directly, the write site under test, with the
+    metadata the routes compute for these enrichments."""
+    core_db.batch_enrich(
+        SINGLE_TENANT_UUID,
+        [fingerprint],
+        enrichments,
+        action_type,
+        "admin@keephq",
+        f"batch enrich {action_type.value}",
+    )
+
+
+def _batch_audit_row(db_session, fingerprint):
+    rows = _audit_rows(db_session, fingerprint)
+    assert len(rows) == 1
+    return rows[0]
+
+
+def _rows_in_groups(db_session, fingerprint, group_ids):
+    """The audit query the timeline runs for the given groups (same
+    classification the group tests pin): build_groups_filter in SQL."""
+    return (
+        db_session.query(AlertAudit)
+        .filter(AlertAudit.fingerprint == fingerprint)
+        .filter(build_groups_filter(group_ids))
+        .all()
+    )
+
+
+# Both code branches of db.batch_enrich: fingerprint without an existing
+# enrichment row (insert) and with one (merge/update).
+ENRICHMENT_BRANCHES = [False, True]
 
 
 @pytest.mark.parametrize("test_app", ["NO_AUTH"], indirect=True)
@@ -264,6 +315,188 @@ def test_comment_row_leaves_columns_null(db_session, client, test_app, create_al
 # scenario runs against both of its code branches (new and existing
 # enrichment row). Fingerprints are unique per test, like everywhere else in
 # this module.
+
+
+@pytest.mark.parametrize("with_existing_enrichment", ENRICHMENT_BRANCHES)
+@pytest.mark.parametrize("test_app", ["NO_AUTH"], indirect=True)
+def test_batch_manual_status_change_to_firing_is_a_transition(
+    db_session, test_app, with_existing_enrichment
+):
+    """The keep-ui "Change status" modal fires POST /alerts/batch_enrich with
+    status=firing; the audit row must carry the status so the transitions
+    group matches it in SQL (and the status group must not)."""
+    fp = _fingerprint()
+    if with_existing_enrichment:
+        _seed_existing_enrichment(db_session, fp)
+    _batch_enrich(db_session, fp, {"status": "firing"}, ActionType.MANUAL_STATUS_CHANGE)
+
+    row = _batch_audit_row(db_session, fp)
+    assert row.status == "firing"
+    assert row.is_dedup is None
+
+    assert [r.id for r in _rows_in_groups(db_session, fp, ["transitions"])] == [row.id]
+    assert _rows_in_groups(db_session, fp, ["status"]) == []
+
+
+@pytest.mark.parametrize("with_existing_enrichment", ENRICHMENT_BRANCHES)
+@pytest.mark.parametrize("test_app", ["NO_AUTH"], indirect=True)
+def test_batch_api_status_change_to_firing_is_a_transition(
+    db_session, test_app, with_existing_enrichment
+):
+    """Same classification for batch status changes by API key."""
+    fp = _fingerprint()
+    if with_existing_enrichment:
+        _seed_existing_enrichment(db_session, fp)
+    _batch_enrich(db_session, fp, {"status": "firing"}, ActionType.API_STATUS_CHANGE)
+
+    row = _batch_audit_row(db_session, fp)
+    assert row.status == "firing"
+    assert row.is_dedup is None
+
+    assert [r.id for r in _rows_in_groups(db_session, fp, ["transitions"])] == [row.id]
+    assert _rows_in_groups(db_session, fp, ["status"]) == []
+
+
+@pytest.mark.parametrize("with_existing_enrichment", ENRICHMENT_BRANCHES)
+@pytest.mark.parametrize("test_app", ["NO_AUTH"], indirect=True)
+def test_batch_status_change_to_acknowledged_lands_in_status_group(
+    db_session, test_app, with_existing_enrichment
+):
+    fp = _fingerprint()
+    if with_existing_enrichment:
+        _seed_existing_enrichment(db_session, fp)
+    _batch_enrich(
+        db_session, fp, {"status": "acknowledged"}, ActionType.MANUAL_STATUS_CHANGE
+    )
+
+    row = _batch_audit_row(db_session, fp)
+    assert row.status == "acknowledged"
+    assert row.is_dedup is None
+
+    assert [r.id for r in _rows_in_groups(db_session, fp, ["status"])] == [row.id]
+    assert _rows_in_groups(db_session, fp, ["transitions"]) == []
+
+
+@pytest.mark.parametrize("with_existing_enrichment", ENRICHMENT_BRANCHES)
+@pytest.mark.parametrize("test_app", ["NO_AUTH"], indirect=True)
+def test_batch_manual_resolve_is_a_transition(
+    db_session, test_app, with_existing_enrichment
+):
+    fp = _fingerprint()
+    if with_existing_enrichment:
+        _seed_existing_enrichment(db_session, fp)
+    _batch_enrich(db_session, fp, {"status": "resolved"}, ActionType.MANUAL_RESOLVE)
+
+    row = _batch_audit_row(db_session, fp)
+    assert row.status == "resolved"
+    assert row.is_dedup is None
+
+    assert [r.id for r in _rows_in_groups(db_session, fp, ["transitions"])] == [row.id]
+
+
+@pytest.mark.parametrize("with_existing_enrichment", ENRICHMENT_BRANCHES)
+@pytest.mark.parametrize("test_app", ["NO_AUTH"], indirect=True)
+def test_batch_generic_enrichment_row_is_marked_not_dedup(
+    db_session, test_app, with_existing_enrichment
+):
+    """Generic batch enrichment rows are enrichment events, not dedup
+    (same rule as _enrich_entity: is_dedup = False, not NULL)."""
+    fp = _fingerprint()
+    if with_existing_enrichment:
+        _seed_existing_enrichment(db_session, fp)
+    _batch_enrich(db_session, fp, {"environment": "prod"}, ActionType.GENERIC_ENRICH)
+
+    row = _batch_audit_row(db_session, fp)
+    assert row.is_dedup is False
+    assert row.status is None
+
+    assert [r.id for r in _rows_in_groups(db_session, fp, ["enrichment"])] == [row.id]
+    assert _rows_in_groups(db_session, fp, ["dedup"]) == []
+
+
+@pytest.mark.parametrize("with_existing_enrichment", ENRICHMENT_BRANCHES)
+@pytest.mark.parametrize("test_app", ["NO_AUTH"], indirect=True)
+def test_batch_non_status_action_leaves_columns_null(
+    db_session, test_app, with_existing_enrichment
+):
+    fp = _fingerprint()
+    if with_existing_enrichment:
+        _seed_existing_enrichment(db_session, fp)
+    _batch_enrich(
+        db_session, fp, {"ticket_url": "https://tickets/1"}, ActionType.TICKET_ASSIGNED
+    )
+
+    row = _batch_audit_row(db_session, fp)
+    assert row.status is None
+    assert row.is_dedup is None
+
+
+@pytest.mark.parametrize("with_existing_enrichment", ENRICHMENT_BRANCHES)
+@pytest.mark.parametrize("test_app", ["NO_AUTH"], indirect=True)
+def test_batch_invalid_status_value_writes_null(
+    db_session, test_app, with_existing_enrichment
+):
+    """An arbitrary status string must not raise nor be stored (same rule
+    as alert_audit_status on the single-alert path)."""
+    fp = _fingerprint()
+    if with_existing_enrichment:
+        _seed_existing_enrichment(db_session, fp)
+    _batch_enrich(db_session, fp, {"status": "bogus"}, ActionType.MANUAL_STATUS_CHANGE)
+
+    row = _batch_audit_row(db_session, fp)
+    assert row.status is None
+    assert row.is_dedup is None
+
+
+@pytest.mark.parametrize("test_app", ["NO_AUTH"], indirect=True)
+def test_batch_applies_the_status_to_every_fingerprint(db_session, test_app):
+    """One batch call, several fingerprints: the status is computed once and
+    stored on the audit row of every fingerprint of the call."""
+    fingerprints = [_fingerprint(), _fingerprint()]
+    _seed_existing_enrichment(db_session, fingerprints[1])
+
+    core_db.batch_enrich(
+        SINGLE_TENANT_UUID,
+        fingerprints,
+        {"status": "firing"},
+        ActionType.MANUAL_STATUS_CHANGE,
+        "admin@keephq",
+        "batch enrich alert status manually changed",
+    )
+
+    for fingerprint in fingerprints:
+        row = _batch_audit_row(db_session, fingerprint)
+        assert row.status == "firing"
+        assert [
+            r.id for r in _rows_in_groups(db_session, fingerprint, ["transitions"])
+        ] == [row.id]
+
+
+@pytest.mark.parametrize("test_app", ["NO_AUTH"], indirect=True)
+def test_batch_enrich_route_status_change_is_visible_in_transitions(
+    db_session, client, test_app, create_alert
+):
+    """Route-level regression: the keep-ui "Change status" modal (POST
+    /alerts/batch_enrich by a signed-in user) changes an existing alert to
+    firing, and the timeline query groups=transitions must return the
+    "alert status manually changed" row."""
+    fp = _fingerprint()
+    create_alert(fp, AlertStatus.FIRING, datetime.now(timezone.utc))
+    response = client.post(
+        "/alerts/batch_enrich",
+        headers=_admin_bearer(),  # session user: no api key name -> MANUAL_* action
+        json={"enrichments": {"status": "firing"}, "fingerprints": [fp]},
+    )
+    assert response.status_code == 200
+
+    entries = client.get(
+        f"/alerts/{fp}/audit", params={"groups": "transitions"}, headers=AUTH
+    ).json()
+    status_change_entries = [
+        entry for entry in entries if entry["action"] == MANUAL_STATUS_CHANGE
+    ]
+    assert len(status_change_entries) == 1
+    assert status_change_entries[0]["status"] == "firing"
 
 
 @pytest.mark.parametrize("test_app", ["NO_AUTH"], indirect=True)

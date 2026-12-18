@@ -1439,6 +1439,12 @@ def batch_enrich(
         # Prepare bulk operations
         to_create = []
         audit_entries = []
+        # same audit classification as _enrich_entity (is_dedup_enrichment
+        # stays False: the batch path has no dedup caller), so status
+        # changes land in the timeline groups the same way
+        audit_status, audit_is_dedup = _audit_classifying_columns(
+            action_type, enrichments
+        )
 
         for fingerprint in fingerprints:
             existing = existing_enrichments.get(fingerprint)
@@ -1461,6 +1467,8 @@ def batch_enrich(
                         user_id=action_callee,
                         action=action_type.value,
                         description=action_description,
+                        status=audit_status,
+                        is_dedup=audit_is_dedup,
                     )
                 )
 
