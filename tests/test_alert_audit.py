@@ -6,9 +6,15 @@ Endpoints and behavior under test:
   - legacy default response (no parameters): adjacent identical rows
     collapse into one entry with an " xN" description suffix, an empty
     result is a 404 "Alert not found", and every entry carries the
-    additive "status" field (null for non-transition rows)
+    additive derived "status" field (null for non-transition rows)
+  - groups query parameter: comma-separated timeline group ids
+    (keep/api/models/alert_audit_groups) filtered in SQL before the
+    limit; unknown ids are a 400, empty values behave as if the
+    parameter was absent, a filtered response is not collapsed and an
+    empty filtered result is 200 [] instead of 404
+  - limit query parameter: integer 1..500, default 50, out of range 422
 - POST /alerts/audit (multiple fingerprints): unchanged - still collapses
-  identical rows, every entry carries the "status" field
+  identical rows and ignores the new query parameters
 - derive_status: the pure function behind the additive "status" field
 
 NO_AUTH single tenant app, in-memory sqlite via the db_session fixture.
@@ -321,13 +327,74 @@ def test_audit_default_status_field_is_additive_on_legacy_response(
 
 
 # ---------------------------------------------------------------------------
-# 3. tenant isolation
+# 3. limit parameter
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("test_app", ["NO_AUTH"], indirect=True)
+def test_audit_limit_validation_bounds(db_session, client, test_app, create_alert):
+    fp = _fingerprint()
+    _make_alert(create_alert, fp)
+
+    assert _get_audit(client, fp, {"limit": 0}).status_code == 422
+    assert _get_audit(client, fp, {"limit": 501}).status_code == 422
+    assert _get_audit(client, fp, {"limit": 1}).status_code == 200
+    assert _get_audit(client, fp, {"limit": 500}).status_code == 200
+
+
+@pytest.mark.parametrize("test_app", ["NO_AUTH"], indirect=True)
+def test_audit_limit_returns_newest_rows(
+    db_session, client, test_app, create_alert
+):
+    """Distinct descriptions keep the legacy collapse out of the way, so the
+    limit is directly observable on the legacy path."""
+    fp = _fingerprint()
+    _make_bare_alert(db_session, fp)
+    base = datetime(2026, 1, 1, 12, 0, 0)
+    for i in range(1, 6):
+        _insert_audit(
+            db_session, fp, TRIGGERED, f"distinct row {i}", base + timedelta(minutes=i)
+        )
+
+    response = _get_audit(client, fp, {"limit": 2})
+
+    assert response.status_code == 200
+    entries = response.json()
+    assert [entry["description"] for entry in entries] == [
+        "distinct row 5",
+        "distinct row 4",
+    ]
+
+
+@pytest.mark.parametrize("test_app", ["NO_AUTH"], indirect=True)
+def test_audit_default_limit_is_50(db_session, client, test_app, create_alert):
+    """Without the limit parameter at most 50 newest rows are returned."""
+    fp = _fingerprint()
+    _make_bare_alert(db_session, fp)
+    base = datetime(2026, 1, 1, 12, 0, 0)
+    for i in range(1, 56):  # 55 rows with distinct descriptions
+        _insert_audit(
+            db_session, fp, TRIGGERED, f"row {i}", base + timedelta(minutes=i)
+        )
+
+    response = _get_audit(client, fp)
+
+    assert response.status_code == 200
+    entries = response.json()
+    assert len(entries) == 50
+    assert entries[0]["description"] == "row 55"
+    assert entries[-1]["description"] == "row 6"
+
+
+# ---------------------------------------------------------------------------
+# 4. tenant isolation
 # ---------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize("test_app", ["NO_AUTH"], indirect=True)
 def test_audit_tenant_isolation(db_session, client, test_app, create_alert):
-    """Another tenant cannot read the fingerprint's audit."""
+    """Another tenant can neither read the fingerprint's audit nor infer
+    its rows through the groups filter."""
     tenant_b = f"tenant-b-{uuid.uuid4().hex[:12]}"
     db_session.add(Tenant(id=tenant_b, name="tenant-b", created_by="tests@keephq.dev"))
     db_session.commit()
@@ -341,6 +408,11 @@ def test_audit_tenant_isolation(db_session, client, test_app, create_alert):
     assert response.status_code == 404
     assert response.json() == {"detail": "Alert not found"}
 
+    # with a filter the cross-tenant result is an empty 200 list: no rows leak
+    response = _get_audit(client, fp, {"groups": "transitions"}, headers=tenant_b_auth)
+    assert response.status_code == 200
+    assert response.json() == []
+
     # the owning tenant still reads its own audit
     entries = _get_audit(client, fp).json()
     assert len(entries) == 1
@@ -348,7 +420,7 @@ def test_audit_tenant_isolation(db_session, client, test_app, create_alert):
 
 
 # ---------------------------------------------------------------------------
-# 4. POST /alerts/audit (multiple fingerprints) is unchanged
+# 5. POST /alerts/audit (multiple fingerprints) is unchanged
 # ---------------------------------------------------------------------------
 
 
@@ -386,6 +458,29 @@ def test_audit_post_collapses_identical_rows_and_adds_status(
 
 
 @pytest.mark.parametrize("test_app", ["NO_AUTH"], indirect=True)
+def test_audit_post_ignores_query_parameters(
+    db_session, client, test_app, create_alert
+):
+    """The POST route has no groups/limit parameters: passing them as query
+    parameters changes nothing."""
+    fp_a = _fingerprint("fp-audit-post-a")
+    fp_b = _fingerprint("fp-audit-post-b")
+    _make_alert(create_alert, fp_a)
+    time.sleep(0.01)
+    _make_alert(create_alert, fp_a)
+    _make_alert(create_alert, fp_b)
+
+    plain = _post_audit(client, [fp_a, fp_b])
+    with_params = _post_audit(client, [fp_a, fp_b], {"groups": "comments", "limit": 1})
+
+    assert plain.status_code == 200
+    assert with_params.status_code == 200
+    assert with_params.json() == plain.json()
+    # still collapsed (2 entries, not 3 rows) and not limited to 1
+    assert len(plain.json()) == 2
+
+
+@pytest.mark.parametrize("test_app", ["NO_AUTH"], indirect=True)
 def test_audit_post_unknown_fingerprint_is_404(db_session, client, test_app):
     response = _post_audit(client, [_fingerprint("fp-audit-post-ghost")])
 
@@ -394,7 +489,336 @@ def test_audit_post_unknown_fingerprint_is_404(db_session, client, test_app):
 
 
 # ---------------------------------------------------------------------------
-# 5. the stored status wins over the derived one
+# 6. groups filter (server-side timeline classification)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("test_app", ["NO_AUTH"], indirect=True)
+def test_groups_transitions_finds_old_firing_row_behind_500_acknowledged(
+    db_session, client, test_app
+):
+    """500 newest MANUAL_STATUS_CHANGE rows with
+    status acknowledged and one older TIGGERED row with status firing. With
+    groups=transitions&limit=500 the firing row must come back and none of
+    the acknowledged rows - the classification runs in SQL before the
+    limit, so the acknowledged rows never consume the window."""
+    fp = _fingerprint()
+    _make_bare_alert(db_session, fp)
+    base = datetime(2026, 1, 1, 12, 0, 0)
+    for i in range(500):
+        _insert_audit(
+            db_session,
+            fp,
+            MANUAL_STATUS_CHANGE,
+            f"Alert status was changed to acknowledged by user {i}",
+            base + timedelta(minutes=i),
+            status="acknowledged",
+        )
+    _insert_audit(
+        db_session,
+        fp,
+        TRIGGERED,
+        TRIGGERED_DESCRIPTION.format(status="firing"),
+        base - timedelta(minutes=1),
+        status="firing",
+    )
+
+    response = _get_audit(client, fp, {"groups": "transitions", "limit": 500})
+
+    assert response.status_code == 200
+    entries = response.json()
+    assert len(entries) == 1
+    assert entries[0]["action"] == TRIGGERED
+    assert entries[0]["status"] == "firing"
+
+
+# Every row of this fingerprint lands in exactly one group, including the
+# actions that two groups share (split by the status and is_dedup columns)
+# and legacy rows whose is_dedup is NULL.
+_GROUPS_SPLIT_ROWS = [
+    # (description, action, status, is_dedup, expected group)
+    ("triggered firing", TRIGGERED, "firing", None, "transitions"),
+    ("triggered resolved", TRIGGERED, "resolved", None, "transitions"),
+    ("auto resolve", AUTOMATIC_RESOLVE, None, None, "transitions"),
+    ("api auto resolve", API_AUTOMATIC_RESOLVE, None, None, "transitions"),
+    ("manual resolve", MANUAL_RESOLVE, None, None, "transitions"),
+    ("triggered acknowledged", TRIGGERED, "acknowledged", None, "status"),
+    ("triggered legacy no status", TRIGGERED, None, None, "status"),
+    ("manual change ack", MANUAL_STATUS_CHANGE, "acknowledged", None, "status"),
+    ("api change suppressed", API_STATUS_CHANGE, "suppressed", None, "status"),
+    ("acknowledge", ACKNOWLEDGE, None, None, "status"),
+    ("status undone", STATUS_UNENRICH, None, None, "status"),
+    ("comment added", COMMENT, None, None, "comments"),
+    ("comment removed", UNCOMMENT, None, None, "comments"),
+    ("enriched", GENERIC_ENRICH, None, False, "enrichment"),
+    ("enriched legacy null", GENERIC_ENRICH, None, None, "enrichment"),
+    ("un-enriched", GENERIC_UNENRICH, None, None, "enrichment"),
+    (
+        "enriched by workflow",
+        ActionType.WORKFLOW_ENRICH.value,
+        None,
+        None,
+        "enrichment",
+    ),
+    (
+        "enriched by mapping rule",
+        ActionType.MAPPING_RULE_ENRICH.value,
+        None,
+        None,
+        "enrichment",
+    ),
+    (
+        "enriched by extraction rule",
+        ActionType.EXTRACTION_RULE_ENRICH.value,
+        None,
+        None,
+        "enrichment",
+    ),
+    (
+        "enrichments disposed",
+        ActionType.DISPOSE_ENRICHED_ALERT.value,
+        None,
+        None,
+        "enrichment",
+    ),
+    ("deduplicated", DEDUPLICATED, None, None, "dedup"),
+    ("enriched on dedup", GENERIC_ENRICH, None, True, "dedup"),
+    (
+        "ticket assigned",
+        ActionType.TICKET_ASSIGNED.value,
+        None,
+        None,
+        "service",
+    ),
+    (
+        "ticket unassigned",
+        ActionType.TICKET_UNASSIGNED.value,
+        None,
+        None,
+        "service",
+    ),
+    ("ticket updated", ActionType.TICKET_UPDATED.value, None, None, "service"),
+    ("alert deleted", ActionType.DELETE_ALERT.value, None, None, "service"),
+    (
+        "maintenance",
+        ActionType.MAINTENANCE.value,
+        None,
+        None,
+        "service",
+    ),
+    (
+        "maintenance expired",
+        ActionType.MAINTENANCE_EXPIRED.value,
+        None,
+        None,
+        "service",
+    ),
+    (
+        "dismissal expired",
+        ActionType.DISMISSAL_EXPIRED.value,
+        None,
+        None,
+        "service",
+    ),
+]
+
+
+@pytest.mark.parametrize("test_app", ["NO_AUTH"], indirect=True)
+def test_groups_split_rows_by_group(db_session, client, test_app):
+    """Every group returns only its own rows; actions shared between two
+    groups (the three status actions, "alert enriched") are split by the
+    status and is_dedup columns, with NULL is_dedup counting as enrichment
+    so legacy rows stay classified."""
+    fp = _fingerprint()
+    _make_bare_alert(db_session, fp)
+    base = datetime(2026, 1, 1, 12, 0, 0)
+    for i, (description, action, status, is_dedup, group) in enumerate(
+        _GROUPS_SPLIT_ROWS
+    ):
+        _insert_audit(
+            db_session,
+            fp,
+            action,
+            description,
+            base + timedelta(minutes=i),
+            status=status,
+            is_dedup=is_dedup,
+        )
+
+    for group_id in [
+        "transitions",
+        "status",
+        "comments",
+        "enrichment",
+        "dedup",
+        "service",
+    ]:
+        response = _get_audit(client, fp, {"groups": group_id, "limit": 500})
+
+        assert response.status_code == 200, group_id
+        descriptions = {entry["description"] for entry in response.json()}
+        expected = {
+            description
+            for description, _, _, _, expected_group in _GROUPS_SPLIT_ROWS
+            if expected_group == group_id
+        }
+        assert descriptions == expected, group_id
+
+
+@pytest.mark.parametrize("test_app", ["NO_AUTH"], indirect=True)
+def test_groups_intersecting_actions_split_by_columns(db_session, client, test_app):
+    """The same action value lands in different groups depending on the
+    structured columns: TIGGERED firing -> transitions, TIGGERED with no
+    status -> status; "alert enriched" with is_dedup True -> dedup, with
+    False or NULL -> enrichment."""
+    fp = _fingerprint()
+    _make_bare_alert(db_session, fp)
+    base = datetime(2026, 1, 1, 12, 0, 0)
+    rows = [
+        ("firing row", TRIGGERED, "firing", None),
+        ("no status row", TRIGGERED, None, None),
+        ("dedup enriched row", GENERIC_ENRICH, None, True),
+        ("plain enriched row", GENERIC_ENRICH, None, False),
+        ("legacy enriched row", GENERIC_ENRICH, None, None),
+    ]
+    for i, (description, action, status, is_dedup) in enumerate(rows):
+        _insert_audit(
+            db_session,
+            fp,
+            action,
+            description,
+            base + timedelta(minutes=i),
+            status=status,
+            is_dedup=is_dedup,
+        )
+
+    def _descriptions(group_id):
+        response = _get_audit(client, fp, {"groups": group_id, "limit": 500})
+        assert response.status_code == 200
+        return {entry["description"] for entry in response.json()}
+
+    assert _descriptions("transitions") == {"firing row"}
+    assert _descriptions("status") == {"no status row"}
+    assert _descriptions("dedup") == {"dedup enriched row"}
+    assert _descriptions("enrichment") == {"plain enriched row", "legacy enriched row"}
+
+
+@pytest.mark.parametrize("test_app", ["NO_AUTH"], indirect=True)
+def test_groups_filter_applies_before_limit(db_session, client, test_app, create_alert):
+    """The limit counts only the rows that survived the groups filter."""
+    fp = _fingerprint()
+    _make_bare_alert(db_session, fp)
+    base = datetime(2026, 1, 1, 12, 0, 0)
+    _insert_audit(
+        db_session,
+        fp,
+        COMMENT,
+        "comment newest",
+        base + timedelta(minutes=30),
+    )
+    for i in range(3):
+        _insert_audit(
+            db_session,
+            fp,
+            AUTOMATIC_RESOLVE,
+            f"resolve row {i}",
+            base + timedelta(minutes=i),
+        )
+
+    response = _get_audit(client, fp, {"groups": "transitions", "limit": 2})
+
+    assert response.status_code == 200
+    entries = response.json()
+    assert [entry["description"] for entry in entries] == [
+        "resolve row 2",
+        "resolve row 1",
+    ]
+
+
+@pytest.mark.parametrize("test_app", ["NO_AUTH"], indirect=True)
+def test_groups_disables_collapse(db_session, client, test_app, create_alert):
+    """With a groups filter every row is returned individually, no " xN"
+    collapsing of adjacent identical rows."""
+    fp = _fingerprint()
+    _make_bare_alert(db_session, fp)
+    base = datetime(2026, 1, 1, 12, 0, 0)
+    for i in range(2):
+        _insert_audit(
+            db_session,
+            fp,
+            AUTOMATIC_RESOLVE,
+            "same resolve description",
+            base + timedelta(minutes=i),
+        )
+
+    response = _get_audit(client, fp, {"groups": "transitions"})
+
+    assert response.status_code == 200
+    entries = response.json()
+    assert len(entries) == 2
+    assert entries[0]["id"] != entries[1]["id"]
+    assert not any("x2" in entry["description"] for entry in entries)
+
+
+@pytest.mark.parametrize("test_app", ["NO_AUTH"], indirect=True)
+def test_groups_no_matching_rows_is_200_empty_list(db_session, client, test_app):
+    """A filter that matches nothing is a valid answer: 200 [] instead of
+    the legacy 404."""
+    fp = _fingerprint()
+    _make_bare_alert(db_session, fp)
+    _insert_audit(
+        db_session,
+        fp,
+        TRIGGERED,
+        TRIGGERED_DESCRIPTION.format(status="firing"),
+        datetime(2026, 1, 1, 12, 0, 0),
+        status="firing",
+    )
+
+    response = _get_audit(client, fp, {"groups": "comments"})
+
+    assert response.status_code == 200
+    assert response.json() == []
+
+
+@pytest.mark.parametrize("test_app", ["NO_AUTH"], indirect=True)
+def test_groups_unknown_group_id_is_400(db_session, client, test_app, create_alert):
+    fp = _fingerprint()
+    _make_alert(create_alert, fp)
+
+    response = _get_audit(client, fp, {"groups": "transitions,bogus"})
+
+    assert response.status_code == 400
+
+
+@pytest.mark.parametrize("test_app", ["NO_AUTH"], indirect=True)
+def test_groups_empty_values_behave_as_absent(
+    db_session, client, test_app, create_alert
+):
+    """An empty groups value ("" or one that strips down to nothing) behaves
+    exactly as if the parameter was not given: legacy response with the
+    collapse on and a 404 when there are no rows at all."""
+    fp = _fingerprint()
+    _make_alert(create_alert, fp)
+    time.sleep(0.01)
+    _make_alert(create_alert, fp)
+
+    for groups_value in ("", " , "):
+        response = _get_audit(client, fp, {"groups": groups_value})
+
+        assert response.status_code == 200, groups_value
+        entries = response.json()
+        assert len(entries) == 1
+        assert entries[0]["description"].endswith(" x2")
+        assert entries[0]["status"] == "firing"
+
+    unknown = _get_audit(client, _fingerprint(), {"groups": ""})
+    assert unknown.status_code == 404
+    assert unknown.json() == {"detail": "Alert not found"}
+
+
+# ---------------------------------------------------------------------------
+# 7. the stored status wins over the derived one
 # ---------------------------------------------------------------------------
 
 

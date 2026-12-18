@@ -97,7 +97,11 @@ class AlertAuditDto(BaseModel):
         )
 
     @classmethod
-    def from_orm_list(cls, alert_audits: list[AlertAudit]) -> list["AlertAuditDto"]:
+    def from_orm_list(
+        cls, alert_audits: list[AlertAudit], collapse_duplicates: bool = True
+    ) -> list["AlertAuditDto"]:
+        if not collapse_duplicates:
+            return [cls.from_orm(alert_audit) for alert_audit in alert_audits]
         grouped_events = []
         previous_event = None
         count = 1
