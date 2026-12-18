@@ -14,19 +14,22 @@ class DbAuthVerifier(AuthVerifierBase):
     """Handles authentication and authorization for single tenant mode"""
 
     def _verify_bearer_token(self, token: str) -> AuthenticatedEntity:
-        # validate the token
-        jwt_secret = os.environ.get("KEEP_JWT_SECRET", "jwtsecret")
-        # if default
-        if jwt_secret == "jwtsecret":
-            self.logger.warning(
-                "KEEP_JWT_SECRET environment variable is not set, using default value. Should be set in production."
+        # /signin refuses to issue tokens without KEEP_JWT_SECRET, so a token can
+        # only be trusted when it is verified with that same secret. Falling back
+        # to a fixed value would let anyone sign an admin token for a deployment
+        # that left the variable unset.
+        jwt_secret = os.environ.get("KEEP_JWT_SECRET")
+        if not jwt_secret:
+            self.logger.error(
+                "KEEP_JWT_SECRET environment variable is not set; rejecting bearer token"
             )
+            raise HTTPException(status_code=401, detail="Missing JWT secret")
 
         try:
             payload = jwt.decode(
                 token,
                 jwt_secret,
-                algorithms="HS256",
+                algorithms=["HS256"],
             )
             tenant_id = payload.get("tenant_id")
             email = payload.get("email")
