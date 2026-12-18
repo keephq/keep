@@ -123,6 +123,9 @@ export type AuditEvent = {
   timestamp: string;
   fingerprint: string;
   mentions?: CommentMentionDto[];
+  // Derived alert status for status-transition events (firing, resolved,
+  // ...); null for every other audit row.
+  status?: string | null;
 };
 
 export interface CommentMentionDto {
