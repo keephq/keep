@@ -197,6 +197,12 @@ def timestamp_delta(
     Returns:
         datetime.datetime: The resulting datetime after adding/subtracting the delta.
     """
+    # Workflow templates pass literal arguments as strings, e.g.
+    # keep.timestamp_delta("2024-01-01T00:00:00Z", 1, "weeks")
+    if isinstance(dt, str):
+        dt = parser.parse(dt.strip())
+    amount = float(amount)
+
     valid_units = {
         "seconds": "seconds",
         "minutes": "minutes",

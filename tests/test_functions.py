@@ -1321,3 +1321,22 @@ def test_is_business_hours_reads_an_offsetless_string_as_utc(host_timezone):
     Read as New York local time the same string is 23:00 UTC, which is outside.
     """
     assert functions.is_business_hours("2024-01-01T18:00:00") is True
+
+
+def test_timestamp_delta_accepts_string_arguments():
+    """Workflow templates pass every literal argument as a string."""
+    result = functions.timestamp_delta("2024-01-01T00:00:00Z", "1", "weeks")
+    assert result == datetime.datetime(2024, 1, 8, tzinfo=datetime.timezone.utc)
+
+    result = functions.timestamp_delta("2024-01-01T12:00:00Z", "-30", "minutes")
+    assert result == datetime.datetime(
+        2024, 1, 1, 11, 30, tzinfo=datetime.timezone.utc
+    )
+
+
+def test_timestamp_delta_rendered_from_template(context_manager):
+    iohandler = IOHandler(context_manager)
+    result = iohandler.render(
+        'keep.timestamp_delta("2024-01-01T00:00:00Z", 1, "weeks")'
+    )
+    assert result == "2024-01-08 00:00:00+00:00"
