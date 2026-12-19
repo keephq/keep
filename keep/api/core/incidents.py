@@ -3,13 +3,12 @@ from datetime import datetime, timedelta, timezone
 from typing import List, Optional, Tuple
 
 from sqlalchemy import String, and_, case, cast, func, select
+from sqlalchemy.orm import aliased, foreign
 from sqlmodel import Session, col, text
-from sqlalchemy.orm import foreign, aliased
 
 from keep.api.core.alerts import get_alert_potential_facet_fields
-from keep.api.core.cel_to_sql.properties_mapper import (
-    PropertiesMappingException,
-)
+from keep.api.core.cel_to_sql.ast_nodes import DataType
+from keep.api.core.cel_to_sql.properties_mapper import PropertiesMappingException
 from keep.api.core.cel_to_sql.properties_metadata import (
     FieldMappingConfiguration,
     PropertiesMetadata,
@@ -33,7 +32,6 @@ from keep.api.models.db.helpers import NULL_FOR_DELETED_AT
 from keep.api.models.facet import FacetDto, FacetOptionDto, FacetOptionsQueryDto
 from keep.api.models.incident import IncidentSorting
 from keep.api.models.query import SortOptionsDto
-from keep.api.core.cel_to_sql.ast_nodes import DataType
 
 logger = logging.getLogger(__name__)
 
@@ -142,7 +140,17 @@ incident_field_configurations = [
 
 properties_metadata = PropertiesMetadata(incident_field_configurations)
 
-incident_enrichment = aliased(AlertEnrichment, name="incidentenrichment")
+# CEL mappings refer to this SQL alias by name. Create a fresh ORM alias for
+# every query: a module-level aliased() is shared by FastAPI worker threads,
+# and SQLAlchemy 2.0.36 can race while populating that alias and emit the
+# base table name "alertenrichment" in the JOIN ON clause.
+INCIDENT_ENRICHMENT_ALIAS_NAME = "incidentenrichment"
+
+
+def _incident_enrichment_alias():
+    return aliased(AlertEnrichment, name=INCIDENT_ENRICHMENT_ALIAS_NAME)
+
+
 static_facets = [
     FacetDto(
         id="1e7b1d6e-1c2b-4f8e-9f8e-1c2b4f8e9f8e",
@@ -225,14 +233,11 @@ def __build_base_incident_query(
             False,
         )
         is_visible_filter_present = next(
-            (
-                True
-                for field in involved_fields
-                if field.field_name == "is_visible"
-            ),
+            (True for field in involved_fields if field.field_name == "is_visible"),
             False,
         )
 
+    incident_enrichment = _incident_enrichment_alias()
     sql_query = select(*select_args).select_from(Incident)
 
     if fetch_alerts or force_fetch_alerts:
@@ -295,9 +300,7 @@ def __build_base_incident_query(
 
     sql_query = sql_query.filter(Incident.tenant_id == tenant_id)
     if not is_visible_filter_present:
-        sql_query = sql_query.filter(
-            Incident.is_visible == True
-        )
+        sql_query = sql_query.filter(Incident.is_visible == True)
     if sql_filter:
         sql_query = sql_query.where(text(sql_filter))
 
@@ -305,6 +308,7 @@ def __build_base_incident_query(
         "query": sql_query,
         "involved_fields": involved_fields,
         "fetch_alerts": fetch_alerts,
+        "incident_enrichment": incident_enrichment,
     }
 
 
@@ -426,9 +430,11 @@ def __build_last_incidents_query(
     built_query_result = __build_base_incident_query(
         tenant_id=tenant_id,
         cel=cel,
-        select_args=[Incident, incident_enrichment],
+        select_args=[Incident],
     )
-    sql_query = built_query_result["query"]
+    sql_query = built_query_result["query"].add_columns(
+        built_query_result["incident_enrichment"]
+    )
     fetch_alerts = built_query_result["fetch_alerts"]
     sql_query = sql_query.order_by(text(sort_by_exp))
 
@@ -536,7 +542,7 @@ def get_last_incidents_by_cel(
         for row in all_records:
             dict_row = row._asdict()
             incident = dict_row.get("Incident")
-            enrichment = dict_row.get("incidentenrichment")
+            enrichment = dict_row.get(INCIDENT_ENRICHMENT_ALIAS_NAME)
 
             if enrichment:
                 incident.set_enrichments(enrichment.enrichments)
