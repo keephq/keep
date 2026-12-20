@@ -9,7 +9,7 @@ import {
   DEFAULT_COLS,
   DEFAULT_COLS_VISIBILITY,
 } from "@/widgets/alerts-table/lib/alert-table-utils";
-import { STATIC_PRESETS_NAMES, STATIC_PRESET_IDS } from "./constants";
+import { isStaticPreset } from "./constants";
 import { ColumnConfiguration } from "./types";
 
 interface UsePresetColumnStateOptions {
@@ -24,12 +24,8 @@ export const usePresetColumnState = ({
   useBackend = false,
 }: UsePresetColumnStateOptions) => {
   // Check if this is a static preset that should always use local storage
-  // Check both by ID and by name as fallbacks
-  const isStaticPreset =
-    !presetId ||
-    STATIC_PRESET_IDS.includes(presetId) ||
-    STATIC_PRESETS_NAMES.includes(presetName);
-  const shouldUseBackend = useBackend && !isStaticPreset && !!presetId;
+  const isStatic = isStaticPreset(presetId, presetName);
+  const shouldUseBackend = useBackend && !isStatic && !!presetId;
 
   // Backend-based state - always call hook but conditionally enable fetching
   const { columnConfig, updateColumnConfig, isLoading, error } =

@@ -3,6 +3,12 @@ import { render, renderHook, screen, fireEvent } from "@testing-library/react";
 import { ColumnDef, flexRender } from "@tanstack/react-table";
 import { AlertDto } from "@/entities/alerts/model";
 import { useAlertTableCols } from "../alert-table-utils";
+import { useLocalStorage } from "@/utils/hooks/useLocalStorage";
+import { TimeFormatOption } from "../alert-table-time-format";
+
+// Per-key overrides for the mocked useLocalStorage hook; tests that need a
+// specific stored value write here instead of relying on the hook default.
+const mockStorageOverrides: Record<string, unknown> = {};
 
 jest.mock("@/utils/hooks/useLocalStorage", () => ({
   useLocalStorage: jest.fn((_key: string, initial: unknown) => [
@@ -10,6 +16,18 @@ jest.mock("@/utils/hooks/useLocalStorage", () => ({
     jest.fn(),
   ]),
 }));
+
+beforeEach(() => {
+  Object.keys(mockStorageOverrides).forEach(
+    (key) => delete mockStorageOverrides[key]
+  );
+  (useLocalStorage as unknown as jest.Mock).mockImplementation(
+    (key: string, initial: unknown) => [
+      key in mockStorageOverrides ? mockStorageOverrides[key] : initial,
+      jest.fn(),
+    ]
+  );
+});
 jest.mock("@/utils/hooks/useProviders", () => ({
   useProviders: jest.fn(() => ({ data: undefined })),
 }));
@@ -111,5 +129,147 @@ describe("useAlertTableCols alertMenu column", () => {
 
     expect(first).not.toHaveBeenCalled();
     expect(second).toHaveBeenCalledTimes(1);
+  });
+});
+
+const TEST_DATE = new Date("2024-01-15T10:30:00.000Z");
+const ISO_STRING = "2024-01-15T10:30:00.000Z";
+
+const findColumn = (columns: ColumnDef<AlertDto>[], id: string) =>
+  columns.find((column) => column.id === id)!;
+
+const renderDateCell = (id: string, cell: unknown) =>
+  render(
+    flexRender(
+      cell as any,
+      {
+        getValue: () => TEST_DATE,
+        column: { id },
+        row: { original: {} as AlertDto },
+      } as any
+    )
+  );
+
+describe("useAlertTableCols column formats", () => {
+  it("renders the feed time format from local storage when no arguments are passed", () => {
+    mockStorageOverrides["column-time-formats-feed"] = { lastReceived: "iso" };
+
+    const { result } = renderHook(() =>
+      useAlertTableCols({ presetName: "feed" })
+    );
+
+    renderDateCell(
+      "lastReceived",
+      findColumn(result.current, "lastReceived").cell
+    );
+
+    expect(screen.getByText(ISO_STRING)).toBeTruthy();
+  });
+
+  it("renders the backend time format for groups and updates immediately on change", () => {
+    // stale local storage value must not win over the server-side config
+    mockStorageOverrides["column-time-formats-feed"] = {
+      lastReceived: "timeago",
+    };
+
+    const { result, rerender } = renderHook(
+      ({ formats }: { formats: Record<string, TimeFormatOption> }) =>
+        useAlertTableCols({ presetName: "feed", columnTimeFormats: formats }),
+      { initialProps: { formats: { lastReceived: "local" } } }
+    );
+
+    let view = renderDateCell(
+      "lastReceived",
+      findColumn(result.current, "lastReceived").cell
+    );
+    expect(screen.getByText(TEST_DATE.toLocaleString())).toBeTruthy();
+    view.unmount();
+
+    rerender({ formats: { lastReceived: "iso" } });
+
+    view = renderDateCell(
+      "lastReceived",
+      findColumn(result.current, "lastReceived").cell
+    );
+    expect(screen.getByText(ISO_STRING)).toBeTruthy();
+    view.unmount();
+  });
+
+  it("respects an explicitly empty format object over local storage", () => {
+    mockStorageOverrides["column-time-formats-feed"] = { lastReceived: "iso" };
+
+    const { result } = renderHook(() =>
+      useAlertTableCols({ presetName: "feed", columnTimeFormats: {} })
+    );
+
+    renderDateCell(
+      "lastReceived",
+      findColumn(result.current, "lastReceived").cell
+    );
+
+    // empty object means the default timeago rendering, not the stored iso
+    expect(screen.queryByText(ISO_STRING)).toBeNull();
+    expect(screen.getByText(/ago/)).toBeTruthy();
+  });
+
+  it("uses the rename mapping argument for baked header names", () => {
+    const { result } = renderHook(() =>
+      useAlertTableCols({
+        presetName: "feed",
+        columnRenameMapping: { lastReceived: "Last seen" },
+      })
+    );
+
+    expect(findColumn(result.current, "lastReceived").header).toBe("Last seen");
+    // an id missing from the mapping keeps the default display name
+    expect(findColumn(result.current, "description").header).toBe(
+      "Description"
+    );
+  });
+
+  it("applies the list format argument to a dynamic list column", () => {
+    const { result } = renderHook(() =>
+      useAlertTableCols({
+        presetName: "feed",
+        additionalColsToGenerate: ["tags"],
+        columnListFormats: { tags: "comma" },
+      })
+    );
+
+    const listValue = '["k8s-prod", "payments"]';
+    render(
+      flexRender(
+        findColumn(result.current, "tags").cell as any,
+        {
+          getValue: () => listValue,
+          column: {
+            id: "tags",
+            getFacetedRowModel: () => ({
+              rows: [{ getValue: () => listValue }],
+            }),
+          },
+          row: { original: {} as AlertDto },
+        } as any
+      )
+    );
+
+    expect(screen.getByText("k8s-prod, payments")).toBeTruthy();
+  });
+
+  it("falls back to local storage for presets that pass no format arguments", () => {
+    mockStorageOverrides["column-time-formats-incident-history"] = {
+      lastReceived: "iso",
+    };
+
+    const { result } = renderHook(() =>
+      useAlertTableCols({ presetName: "incident-history" })
+    );
+
+    renderDateCell(
+      "lastReceived",
+      findColumn(result.current, "lastReceived").cell
+    );
+
+    expect(screen.getByText(ISO_STRING)).toBeTruthy();
   });
 });
