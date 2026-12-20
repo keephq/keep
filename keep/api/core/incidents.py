@@ -3,12 +3,13 @@ from datetime import datetime, timedelta, timezone
 from typing import List, Optional, Tuple
 
 from sqlalchemy import String, and_, case, cast, func, select
-from sqlalchemy.orm import aliased, foreign
 from sqlmodel import Session, col, text
+from sqlalchemy.orm import foreign, aliased
 
 from keep.api.core.alerts import get_alert_potential_facet_fields
-from keep.api.core.cel_to_sql.ast_nodes import DataType
-from keep.api.core.cel_to_sql.properties_mapper import PropertiesMappingException
+from keep.api.core.cel_to_sql.properties_mapper import (
+    PropertiesMappingException,
+)
 from keep.api.core.cel_to_sql.properties_metadata import (
     FieldMappingConfiguration,
     PropertiesMetadata,
@@ -32,6 +33,7 @@ from keep.api.models.db.helpers import NULL_FOR_DELETED_AT
 from keep.api.models.facet import FacetDto, FacetOptionDto, FacetOptionsQueryDto
 from keep.api.models.incident import IncidentSorting
 from keep.api.models.query import SortOptionsDto
+from keep.api.core.cel_to_sql.ast_nodes import DataType
 
 logger = logging.getLogger(__name__)
 
@@ -233,7 +235,11 @@ def __build_base_incident_query(
             False,
         )
         is_visible_filter_present = next(
-            (True for field in involved_fields if field.field_name == "is_visible"),
+            (
+                True
+                for field in involved_fields
+                if field.field_name == "is_visible"
+            ),
             False,
         )
 
@@ -300,7 +306,9 @@ def __build_base_incident_query(
 
     sql_query = sql_query.filter(Incident.tenant_id == tenant_id)
     if not is_visible_filter_present:
-        sql_query = sql_query.filter(Incident.is_visible == True)
+        sql_query = sql_query.filter(
+            Incident.is_visible == True
+        )
     if sql_filter:
         sql_query = sql_query.where(text(sql_filter))
 
