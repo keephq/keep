@@ -551,9 +551,7 @@ class TestValidateScopes:
         assert scopes == {"itil": True}
 
     def test_skip_scope_validation_env(self, servicenow_provider, monkeypatch):
-        monkeypatch.setenv(
-            "KEEP_SERVICENOW_PROVIDER_SKIP_SCOPE_VALIDATION", "true"
-        )
+        monkeypatch.setenv("KEEP_SERVICENOW_PROVIDER_SKIP_SCOPE_VALIDATION", "true")
 
         scopes = servicenow_provider.validate_scopes()
 
