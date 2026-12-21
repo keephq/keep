@@ -155,7 +155,7 @@ class PagertreeProvider(BaseProvider):
         if not response.ok:
             self.logger.error("Failed to send alert", extra={"error": response.json()})
         self.logger.info("Alert status: %s", response.status_code)
-        self.logger.info("Alert created successfully", response.json())
+        self.logger.info("Alert created successfully: %s", response.json())
 
     def __send_incident(
         self,
@@ -202,7 +202,7 @@ class PagertreeProvider(BaseProvider):
                 "Failed to send incident", extra={"error": response.json()}
             )
         self.logger.info("Incident status: %s", response.status_code)
-        self.logger.info("Incident created successfully", response.json())
+        self.logger.info("Incident created successfully: %s", response.json())
 
     def _notify(
         self,
