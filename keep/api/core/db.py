@@ -1297,7 +1297,11 @@ def _enrich_entity(
         enrichments (dict): The enrichments to add to the alert.
         force (bool): Whether to force the enrichment to be updated. This is used to dispose enrichments if necessary.
     """
-    enrichment = get_enrichment_with_session(session, tenant_id, fingerprint)
+    # Refresh so concurrent enrichment updates are not overwritten by a stale
+    # identity-map copy when the caller reuses its session.
+    enrichment = get_enrichment_with_session(
+        session, tenant_id, fingerprint, refresh=True
+    )
     if enrichment:
         # if force - override exisitng enrichments. being used to dispose enrichments if necessary
         if force:
@@ -1323,8 +1327,6 @@ def _enrich_entity(
             )
             session.add(audit)
         session.commit()
-        # Refresh the instance to get updated data from the database
-        session.refresh(enrichment)
         return enrichment
     else:
         try:

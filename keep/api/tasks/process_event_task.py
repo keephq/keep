@@ -138,24 +138,6 @@ def __save_to_db(
     timestamp_forced: datetime.datetime | None = None,
 ):
     try:
-        # Keep objects usable after commits so connections can be released
-        # between DB phases instead of holding a transaction across slow work.
-        session.expire_on_commit = False
-
-        # keep raw events in the DB if the user wants to
-        # this is mainly for debugging and research purposes
-        if KEEP_STORE_RAW_ALERTS:
-            if isinstance(raw_events, dict):
-                raw_events = [raw_events]
-
-            for raw_event in raw_events:
-                alert = AlertRaw(
-                    tenant_id=tenant_id,
-                    raw_alert=raw_event,
-                    provider_type=provider_type,
-                )
-                session.add(alert)
-
         enrichments_bl = EnrichmentsBl(tenant_id, session)
         # add audit to the deduplicated events
         # TODO: move this to the alert deduplicator
@@ -324,6 +306,7 @@ def __save_to_db(
                 tenant_id, saved_alerts, session
             )  # note: this only enriches incidents that were not yet ended
 
+            session.expire_on_commit = False
             incident_bl = IncidentBl(tenant_id, session)
             for alert in saved_alerts:
                 if alert.event.get("status") == AlertStatus.RESOLVED.value:
@@ -345,6 +328,21 @@ def __save_to_db(
                 "Failed to check for incidents to resolve",
                 extra={"tenant_id": tenant_id},
             )
+
+        # Store raw events only at the end of the save phase so a failed
+        # attempt that will be retried does not persist duplicates.
+        if KEEP_STORE_RAW_ALERTS:
+            if isinstance(raw_events, dict):
+                raw_events = [raw_events]
+
+            for raw_event in raw_events:
+                alert = AlertRaw(
+                    tenant_id=tenant_id,
+                    raw_alert=raw_event,
+                    provider_type=provider_type,
+                )
+                session.add(alert)
+
         session.commit()
 
         logger.info(
