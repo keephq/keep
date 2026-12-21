@@ -1154,3 +1154,13 @@ def test_safe_tuple_literal_still_works(context_manager):
     ):
         result = iohandler.render(template)
     assert result == "True"
+
+
+def test_negative_number_arguments(context_manager):
+    """ast parses -5 as a UnaryOp, not a Constant, so it needs its own branch."""
+    iohandler = IOHandler(context_manager)
+    assert iohandler.render("keep.slice('hello world', -5)") == "world"
+    assert iohandler.render("keep.slice('hello world', 0, -6)") == "hello"
+    assert iohandler.render("keep.slice('hello world', start=-5)") == "world"
+    assert iohandler.render("keep.index(keep.split('a,b,c', ','), -1)") == "c"
+    assert iohandler.render("keep.slice('hello world', +6)") == "world"
