@@ -220,10 +220,14 @@ To send alerts from GCP Monitoring to Keep, Use the following webhook url to con
             severity = GcpmonitoringProvider.SEVERITIES_MAP.get(
                 incident.pop("severity").upper(), AlertSeverity.INFO
             )
-        # In some cases (this is from the terraform provider) the severity is in the policy_user_labels
+        # In some cases (this is from the terraform provider) the severity is in the policy_user_labels.
+        # GCP only allows lowercase label values, so match it case-insensitively.
         else:
+            label_severity = (incident.get("policy_user_labels") or {}).get(
+                "severity"
+            ) or ""
             severity = GcpmonitoringProvider.SEVERITIES_MAP.get(
-                incident.get("policy_user_labels", {}).get("severity"),
+                str(label_severity).upper(),
                 AlertSeverity.INFO,
             )
         # Parse and format the timestamp
