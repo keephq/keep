@@ -29,6 +29,9 @@ def _payload(update_action):
         ("acknowledged and commented", AlertStatus.ACKNOWLEDGED),
         ("unacknowledged", AlertStatus.FIRING),
         ("suppressed", AlertStatus.SUPPRESSED),
+        ("suppressed indefinitely", AlertStatus.SUPPRESSED),
+        ("suppressed until 2026.12.22 10:15:00", AlertStatus.SUPPRESSED),
+        ("commented and suppressed indefinitely", AlertStatus.SUPPRESSED),
         ("unsuppressed", AlertStatus.FIRING),
     ],
 )

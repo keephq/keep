@@ -778,7 +778,10 @@ class ZabbixProvider(BaseProvider):
         }
         if "acknowledged" in update_actions:
             status = AlertStatus.ACKNOWLEDGED
-        elif "suppressed" in update_actions:
+        elif any(action.partition(" ")[0] == "suppressed" for action in update_actions):
+            # Zabbix 7.0 appends a duration to "suppressed" ("suppressed
+            # indefinitely", "suppressed until <datetime>"), so match on the
+            # first word of each action ("unsuppressed" stays excluded).
             status = AlertStatus.SUPPRESSED
 
         return AlertDto(
