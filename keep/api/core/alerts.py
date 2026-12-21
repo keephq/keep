@@ -11,8 +11,10 @@ from sqlmodel import Session, text
 from keep.api.core.cel_to_sql.ast_nodes import DataType
 from keep.api.core.cel_to_sql.properties_metadata import (
     FieldMappingConfiguration,
+    JsonFieldMapping,
     PropertiesMetadata,
     PropertyMetadataInfo,
+    SimpleFieldMapping,
 )
 from keep.api.core.cel_to_sql.sql_providers.get_cel_to_sql_provider_for_dialect import (
     get_cel_to_sql_provider,
@@ -237,42 +239,68 @@ def get_threeshold_query(tenant_id: str):
     )
 
 
+def _get_required_tables(involved_fields) -> set[str]:
+    tables = set()
+    for field in involved_fields:
+        for mapping in field.field_mappings:
+            if isinstance(mapping, JsonFieldMapping):
+                target = mapping.json_prop
+            elif isinstance(mapping, SimpleFieldMapping):
+                target = mapping.map_to
+            else:
+                continue
+            tables.add(target.split(".")[0])
+    return tables
+
+
 def __build_query_for_filtering(
     tenant_id: str,
     select_args: list,
     cel=None,
     limit=None,
-    fetch_alerts_data=True,
+    fetch_alerts_data=None,
     fetch_incidents=False,
     force_fetch=False,
+    cel_to_sql_result=None,
 ):
-    fetch_incidents = fetch_incidents or (cel and "incident." in cel)
-    cel_to_sql_instance = get_cel_to_sql_provider(properties_metadata)
+    fetch_incidents = bool(fetch_incidents)
     sql_filter = None
     involved_fields = []
 
     if cel:
-        cel_to_sql_result = cel_to_sql_instance.convert_to_sql_str_v2(cel)
+        if cel_to_sql_result is None:
+            cel_to_sql_instance = get_cel_to_sql_provider(properties_metadata)
+            cel_to_sql_result = cel_to_sql_instance.convert_to_sql_str_v2(cel)
         sql_filter = cel_to_sql_result.sql
         involved_fields = cel_to_sql_result.involved_fields
-        fetch_incidents = next(
-            (
-                True
-                for field in involved_fields
-                if field.field_name.startswith("incident.")
-            ),
-            False,
+        fetch_incidents = fetch_incidents or any(
+            field.field_name.startswith("incident.")
+            for field in involved_fields
         )
+
+    if fetch_alerts_data is None:
+        required_tables = _get_required_tables(involved_fields)
+        fetch_alert = "alert" in required_tables
+        fetch_enrichment = "alertenrichment" in required_tables
+    else:
+        fetch_alert = fetch_enrichment = bool(fetch_alerts_data)
+
+    if force_fetch:
+        fetch_alert = fetch_enrichment = True
+        fetch_incidents = True
 
     sql_query = select(*select_args).select_from(LastAlert)
 
-    if fetch_alerts_data or force_fetch:
+    if fetch_alert:
         sql_query = sql_query.join(
             Alert,
             and_(
                 Alert.id == LastAlert.alert_id, Alert.tenant_id == LastAlert.tenant_id
             ),
-        ).outerjoin(
+        )
+
+    if fetch_enrichment:
+        sql_query = sql_query.outerjoin(
             AlertEnrichment,
             and_(
                 LastAlert.tenant_id == AlertEnrichment.tenant_id,
@@ -280,7 +308,7 @@ def __build_query_for_filtering(
             ),
         )
 
-    if fetch_incidents or force_fetch:
+    if fetch_incidents:
         sql_query = sql_query.outerjoin(
             LastAlertToIncident,
             and_(
@@ -299,7 +327,6 @@ def __build_query_for_filtering(
     sql_query = sql_query.filter(LastAlert.tenant_id == tenant_id).filter(
         LastAlert.timestamp >= get_threeshold_query(tenant_id)
     )
-    involved_fields = []
 
     if sql_filter:
         sql_query = sql_query.where(text(sql_filter))
@@ -311,8 +338,14 @@ def __build_query_for_filtering(
 
 
 def build_total_alerts_query(tenant_id, query: QueryDto):
-    fetch_incidents = query.cel and "incident." in query.cel
-    fetch_alerts_data = query.cel is not None or query.cel != ""
+    cel_to_sql_result = None
+    if query.cel:
+        cel_to_sql_instance = get_cel_to_sql_provider(properties_metadata)
+        cel_to_sql_result = cel_to_sql_instance.convert_to_sql_str_v2(query.cel)
+    involved_fields = cel_to_sql_result.involved_fields if cel_to_sql_result else []
+    fetch_incidents = any(
+        field.field_name.startswith("incident.") for field in involved_fields
+    )
 
     count_funct = (
         func.count(func.distinct(LastAlert.alert_id))
@@ -324,7 +357,7 @@ def build_total_alerts_query(tenant_id, query: QueryDto):
         cel=query.cel,
         select_args=[count_funct],
         limit=query.limit,
-        fetch_alerts_data=fetch_alerts_data,
+        cel_to_sql_result=cel_to_sql_result,
     )
 
     return built_query_result["query"]
@@ -352,6 +385,7 @@ def build_alerts_query(tenant_id, query: QueryDto):
         ]
         + distinct_columns,
         cel=query.cel,
+        fetch_alerts_data=True,
     )
     sql_query = built_query_result["query"]
     fetch_incidents = built_query_result["fetch_incidents"]
@@ -457,6 +491,7 @@ def get_alert_facets_data(
         return __build_query_for_filtering(
             tenant_id=tenant_id,
             select_args=select_statement,
+            fetch_alerts_data=True,
             force_fetch=False,
             fetch_incidents=fetch_incidents,
         )["query"]

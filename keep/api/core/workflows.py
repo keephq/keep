@@ -14,6 +14,7 @@ from keep.api.core.cel_to_sql.properties_metadata import (
     FieldMappingConfiguration,
     PropertiesMetadata,
     PropertyMetadataInfo,
+    SimpleFieldMapping,
 )
 from keep.api.core.cel_to_sql.sql_providers.get_cel_to_sql_provider_for_dialect import (
     get_cel_to_sql_provider,
@@ -197,17 +198,43 @@ def __build_base_query(
     return workflows_with_last_executions_query
 
 
-def build_workflows_total_count_query(tenant_id: str, cel: str):
-    query = __build_base_query(
-        tenant_id=tenant_id, select_statements=[func.count(func.distinct(Workflow.id))]
+def _cel_requires_latest_executions(involved_fields) -> bool:
+    execution_columns = {"started", "status", "execution_time"}
+    return any(
+        isinstance(mapping, SimpleFieldMapping)
+        and mapping.map_to in execution_columns
+        for field in involved_fields
+        for mapping in field.field_mappings
     )
+
+
+def build_workflows_total_count_query(tenant_id: str, cel: str):
+    sql_filter_str = None
+    requires_latest_executions = False
 
     if cel:
         cel_to_sql_instance = get_cel_to_sql_provider(properties_metadata)
-        sql_filter_str = cel_to_sql_instance.convert_to_sql_str(cel)
-        query = query.filter(text(sql_filter_str))
+        cel_to_sql_result = cel_to_sql_instance.convert_to_sql_str_v2(cel)
+        sql_filter_str = cel_to_sql_result.sql
+        requires_latest_executions = _cel_requires_latest_executions(
+            cel_to_sql_result.involved_fields
+        )
 
-    query = query.distinct()
+    if requires_latest_executions:
+        query = __build_base_query(
+            tenant_id=tenant_id, select_statements=[func.count(Workflow.id)]
+        )
+    else:
+        query = (
+            select(func.count(Workflow.id))
+            .select_from(Workflow)
+            .where(Workflow.tenant_id == tenant_id)
+            .where(Workflow.is_deleted == False)
+            .where(Workflow.is_test == False)
+        )
+
+    if sql_filter_str:
+        query = query.filter(text(sql_filter_str))
 
     return query
 
