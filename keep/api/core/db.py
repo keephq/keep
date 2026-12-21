@@ -1907,6 +1907,7 @@ def get_alerts_by_fingerprint(
     limit=1,
     status=None,
     with_alert_instance_enrichment=False,
+    session: Optional[Session] = None,
 ) -> List[Alert]:
     """
     Get all alerts for a given fingerprint.
@@ -1914,11 +1915,13 @@ def get_alerts_by_fingerprint(
     Args:
         tenant_id (str): The tenant_id to filter the alerts by.
         fingerprint (str): The fingerprint to filter the alerts by.
+        session (Optional[Session]): An existing session to reuse; a new one
+            is created when omitted.
 
     Returns:
         List[Alert]: A list of Alert objects.
     """
-    with Session(engine) as session:
+    with existed_or_new_session(session) as session:
         # Create the query
         query = session.query(Alert)
 
@@ -5160,9 +5163,11 @@ def update_incident_severity(
 
 
 def get_topology_data_by_dynamic_matcher(
-    tenant_id: str, matchers_value: dict[str, str]
+    tenant_id: str,
+    matchers_value: dict[str, str],
+    session: Optional[Session] = None,
 ) -> TopologyService | None:
-    with Session(engine) as session:
+    with existed_or_new_session(session) as session:
         query = select(TopologyService).where(TopologyService.tenant_id == tenant_id)
         for matcher in matchers_value:
             query = query.where(

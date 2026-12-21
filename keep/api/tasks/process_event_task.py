@@ -138,6 +138,10 @@ def __save_to_db(
     timestamp_forced: datetime.datetime | None = None,
 ):
     try:
+        # Keep objects usable after commits so connections can be released
+        # between DB phases instead of holding a transaction across slow work.
+        session.expire_on_commit = False
+
         # keep raw events in the DB if the user wants to
         # this is mainly for debugging and research purposes
         if KEEP_STORE_RAW_ALERTS:
@@ -184,6 +188,7 @@ def __save_to_db(
         started_at_for_fingerprints = get_started_at_for_alerts(
             tenant_id, fingerprints, session=session
         )
+        session.commit()
 
         for formatted_event in formatted_events:
             formatted_event.pushed = True
@@ -200,6 +205,7 @@ def __save_to_db(
                     tenant_id=tenant_id,
                     fingerprint=formatted_event.fingerprint,
                     limit=1,
+                    session=session,
                 )
                 previous_alert = convert_db_alerts_to_dto_alerts(previous_alert)
                 formatted_event.firingStartTime = calculated_start_firing_time(
@@ -223,7 +229,9 @@ def __save_to_db(
             # Dispose enrichments that needs to be disposed
             try:
                 enrichments_bl.dispose_enrichments(formatted_event.fingerprint)
+                session.commit()
             except Exception:
+                session.rollback()
                 logger.exception(
                     "Failed to dispose enrichments",
                     extra={
@@ -235,7 +243,9 @@ def __save_to_db(
             # Post format enrichment
             try:
                 formatted_event = enrichments_bl.run_extraction_rules(formatted_event)
+                session.commit()
             except Exception:
+                session.rollback()
                 logger.exception(
                     "Failed to run post-formatting extraction rules",
                     extra={
@@ -288,7 +298,9 @@ def __save_to_db(
             # Mapping
             try:
                 enrichments_bl.run_mapping_rules(formatted_event)
+                session.commit()
             except Exception:
+                session.rollback()
                 logger.exception("Failed to run mapping rules")
 
             alert_enrichment = get_enrichment_with_session(
@@ -303,6 +315,7 @@ def __save_to_db(
                     if isinstance(value, str):
                         value = value.strip()
                     setattr(formatted_event, enrichment, value)
+            session.commit()
             enriched_formatted_events.append(formatted_event)
 
         logger.info("Checking for incidents to resolve", extra={"tenant_id": tenant_id})
@@ -311,7 +324,6 @@ def __save_to_db(
                 tenant_id, saved_alerts, session
             )  # note: this only enriches incidents that were not yet ended
 
-            session.expire_on_commit = False
             incident_bl = IncidentBl(tenant_id, session)
             for alert in saved_alerts:
                 if alert.event.get("status") == AlertStatus.RESOLVED.value:
@@ -361,7 +373,6 @@ def __save_to_db(
 def __handle_formatted_events(
     tenant_id,
     provider_type,
-    session: Session,
     raw_events: list[dict],
     formatted_events: list[AlertDto],
     tracer: trace.Tracer,
@@ -396,23 +407,24 @@ def __handle_formatted_events(
     # first, check for maintenance windows
     if KEEP_MAINTENANCE_WINDOWS_ENABLED:
         with tracer.start_as_current_span("process_event_maintenance_windows_check"):
-            maintenance_windows_bl = MaintenanceWindowsBl(
-                tenant_id=tenant_id, session=session
-            )
-            if maintenance_windows_bl.maintenance_rules:
-                formatted_events = [
-                    event
-                    for event in formatted_events
-                    if maintenance_windows_bl.check_if_alert_in_maintenance_windows(
-                        event
-                    )
-                    is False
-                ]
-            else:
-                logger.debug(
-                    "No maintenance windows configured for this tenant",
-                    extra={"tenant_id": tenant_id},
+            with get_session_sync() as session:
+                maintenance_windows_bl = MaintenanceWindowsBl(
+                    tenant_id=tenant_id, session=session
                 )
+                if maintenance_windows_bl.maintenance_rules:
+                    formatted_events = [
+                        event
+                        for event in formatted_events
+                        if maintenance_windows_bl.check_if_alert_in_maintenance_windows(
+                            event
+                        )
+                        is False
+                    ]
+                else:
+                    logger.debug(
+                        "No maintenance windows configured for this tenant",
+                        extra={"tenant_id": tenant_id},
+                    )
 
             if not formatted_events:
                 logger.info(
@@ -445,53 +457,55 @@ def __handle_formatted_events(
         )
 
     with tracer.start_as_current_span("process_event_save_to_db"):
-        # save to db
-        enriched_formatted_events = __save_to_db(
-            tenant_id,
-            provider_type,
-            session,
-            raw_events,
-            formatted_events,
-            deduplicated_events,
-            provider_id,
-            timestamp_forced,
-        )
+        # save to db (short-lived session; release before external calls)
+        with get_session_sync() as session:
+            enriched_formatted_events = __save_to_db(
+                tenant_id,
+                provider_type,
+                session,
+                raw_events,
+                formatted_events,
+                deduplicated_events,
+                provider_id,
+                timestamp_forced,
+            )
 
     # let's save all fields to the DB so that we can use them in the future such in deduplication fields suggestions
     # todo: also use it on correlation rules suggestions
     if KEEP_ALERT_FIELDS_ENABLED:
         with tracer.start_as_current_span("process_event_bulk_upsert_alert_fields"):
-            for enriched_formatted_event in enriched_formatted_events:
-                logger.debug(
-                    "Bulk upserting alert fields",
-                    extra={
-                        "alert_event_id": enriched_formatted_event.event_id,
-                        "alert_fingerprint": enriched_formatted_event.fingerprint,
-                    },
-                )
-                fields = []
-                for key, value in enriched_formatted_event.dict().items():
-                    if isinstance(value, dict):
-                        for nested_key in value.keys():
-                            fields.append(f"{key}.{nested_key}")
-                    else:
-                        fields.append(key)
+            with get_session_sync() as session:
+                for enriched_formatted_event in enriched_formatted_events:
+                    logger.debug(
+                        "Bulk upserting alert fields",
+                        extra={
+                            "alert_event_id": enriched_formatted_event.event_id,
+                            "alert_fingerprint": enriched_formatted_event.fingerprint,
+                        },
+                    )
+                    fields = []
+                    for key, value in enriched_formatted_event.dict().items():
+                        if isinstance(value, dict):
+                            for nested_key in value.keys():
+                                fields.append(f"{key}.{nested_key}")
+                        else:
+                            fields.append(key)
 
-                bulk_upsert_alert_fields(
-                    tenant_id=tenant_id,
-                    fields=fields,
-                    provider_id=enriched_formatted_event.providerId,
-                    provider_type=enriched_formatted_event.providerType,
-                    session=session,
-                )
+                    bulk_upsert_alert_fields(
+                        tenant_id=tenant_id,
+                        fields=fields,
+                        provider_id=enriched_formatted_event.providerId,
+                        provider_type=enriched_formatted_event.providerType,
+                        session=session,
+                    )
 
-                logger.debug(
-                    "Bulk upserted alert fields",
-                    extra={
-                        "alert_event_id": enriched_formatted_event.event_id,
-                        "alert_fingerprint": enriched_formatted_event.fingerprint,
-                    },
-                )
+                    logger.debug(
+                        "Bulk upserted alert fields",
+                        extra={
+                            "alert_event_id": enriched_formatted_event.event_id,
+                            "alert_fingerprint": enriched_formatted_event.fingerprint,
+                        },
+                    )
 
     # after the alert enriched and mapped, lets send it to the elasticsearch
     with tracer.start_as_current_span("process_event_push_to_elasticsearch"):
@@ -562,9 +576,10 @@ def __handle_formatted_events(
             try:
                 rules_engine = RulesEngine(tenant_id=tenant_id)
                 # handle incidents, also handle workflow execution as
-                incidents: List[IncidentDto] = rules_engine.run_rules(
-                    enriched_formatted_events, session=session
-                )
+                with get_session_sync() as session:
+                    incidents: List[IncidentDto] = rules_engine.run_rules(
+                        enriched_formatted_events, session=session
+                    )
             except Exception:
                 logger.exception(
                     "Failed to run rules engine",
@@ -695,15 +710,14 @@ def process_event(
     raw_event = copy.deepcopy(event)
     events_in_counter.inc()
     try:
-        with tracer.start_as_current_span("process_event_get_db_session"):
-            # Create a session to be used across the processing task
-            session = get_session_sync()
-
-        # Pre alert formatting extraction rules
+        # Pre alert formatting extraction rules. Use a short-lived session and
+        # release it before provider formatting so no DB connection is held
+        # across potentially slow formatting/enrichment work.
         with tracer.start_as_current_span("process_event_pre_alert_formatting"):
-            enrichments_bl = EnrichmentsBl(tenant_id, session)
             try:
-                event = enrichments_bl.run_extraction_rules(event, pre=True)
+                with get_session_sync() as session:
+                    enrichments_bl = EnrichmentsBl(tenant_id, session)
+                    event = enrichments_bl.run_extraction_rules(event, pre=True)
             except Exception:
                 logger.exception("Failed to run pre-formatting extraction rules")
 
@@ -812,7 +826,6 @@ def process_event(
             formatted_events = __handle_formatted_events(
                 tenant_id,
                 provider_type,
-                session,
                 raw_event,
                 event,
                 tracer,
@@ -856,8 +869,6 @@ def process_event(
         # Retrying only if context is present (running the job in arq worker)
         if bool(ctx):
             raise Retry(defer=ctx["job_try"] * TIMES_TO_RETRY_JOB)
-    finally:
-        session.close()
 
 
 def __save_error_alerts(
@@ -870,6 +881,7 @@ def __save_error_alerts(
         logger.info("No raw events to save as errors")
         return
 
+    session = None
     try:
         logger.info(
             "Getting database session",
@@ -922,7 +934,8 @@ def __save_error_alerts(
     except Exception:
         logger.exception("Failed to save error alerts")
     finally:
-        session.close()
+        if session is not None:
+            session.close()
 
 
 async def async_process_event(*args, **kwargs):
