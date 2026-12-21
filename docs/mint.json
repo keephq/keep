@@ -318,7 +318,8 @@
                 "deployment/kubernetes/openshift"
               ]
             },
-            "deployment/ecs"
+            "deployment/ecs",
+              "deployment/railway"
           ]
         },
         {
