@@ -344,6 +344,79 @@ def test_raw_alert_not_duplicated_after_failed_attempt(db_session, monkeypatch):
     assert non_error_raw == 1
 
 
+def test_raw_alert_write_failure_does_not_skip_workflows(db_session, monkeypatch):
+    from datetime import datetime, timezone
+
+    from sqlmodel import Session
+
+    from keep.api.core.dependencies import SINGLE_TENANT_UUID
+    from keep.api.models.alert import AlertDto
+    from keep.api.models.db.alert import Alert, AlertRaw
+
+    inserted_events = []
+
+    class _WorkflowManager:
+        @staticmethod
+        def get_instance():
+            return _WorkflowManager()
+
+        def insert_events(self, tenant_id, events):
+            inserted_events.extend(events)
+
+    monkeypatch.setattr(process_event_task, "WorkflowManager", _WorkflowManager)
+    monkeypatch.setattr(process_event_task, "KEEP_STORE_RAW_ALERTS", True)
+
+    original_commit = Session.commit
+    failure = {"raised": False}
+
+    def failing_raw_commit(self):
+        if not failure["raised"] and any(
+            isinstance(obj, AlertRaw) for obj in self.new
+        ):
+            failure["raised"] = True
+            raise RuntimeError("raw alert write failed")
+        return original_commit(self)
+
+    monkeypatch.setattr(Session, "commit", failing_raw_commit)
+
+    event = AlertDto(
+        id="1",
+        name="x",
+        status="firing",
+        severity="warning",
+        lastReceived=datetime.now(tz=timezone.utc).isoformat(),
+        fingerprint="fp-raw-write-failure",
+    )
+    process_event_task.process_event(
+        ctx={"job_try": 1},
+        tenant_id=SINGLE_TENANT_UUID,
+        provider_type="prometheus",
+        provider_id="prov1",
+        fingerprint=None,
+        api_key_name=None,
+        trace_id=None,
+        event=event,
+        notify_client=False,
+    )
+
+    assert failure["raised"] is True
+    assert [e.fingerprint for e in inserted_events] == ["fp-raw-write-failure"]
+    db_session.expire_all()
+    assert (
+        db_session.query(Alert)
+        .filter(Alert.fingerprint == "fp-raw-write-failure")
+        .count()
+        == 1
+    )
+    assert (
+        db_session.query(AlertRaw)
+        .filter(AlertRaw.tenant_id == SINGLE_TENANT_UUID)
+        .filter(AlertRaw.error == False)  # noqa: E712
+        .count()
+        == 0
+    )
+
+
 def _make_pool_session(tmp_path):
     from sqlalchemy import create_engine
     from sqlalchemy.pool import QueuePool

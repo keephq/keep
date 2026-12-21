@@ -330,18 +330,34 @@ def __save_to_db(
             )
 
         # Store raw events only at the end of the save phase so a failed
-        # attempt that will be retried does not persist duplicates.
+        # attempt that will be retried does not persist duplicates. Raw
+        # storage is best-effort: Alert and LastAlert are already committed,
+        # so failing the task here would retry, get deduplicated, and skip
+        # workflow triggers.
         if KEEP_STORE_RAW_ALERTS:
-            if isinstance(raw_events, dict):
-                raw_events = [raw_events]
+            try:
+                if isinstance(raw_events, dict):
+                    raw_events = [raw_events]
 
-            for raw_event in raw_events:
-                alert = AlertRaw(
-                    tenant_id=tenant_id,
-                    raw_alert=raw_event,
-                    provider_type=provider_type,
+                for raw_event in raw_events:
+                    alert = AlertRaw(
+                        tenant_id=tenant_id,
+                        raw_alert=raw_event,
+                        provider_type=provider_type,
+                    )
+                    session.add(alert)
+
+                session.commit()
+            except Exception:
+                session.rollback()
+                logger.exception(
+                    "Failed to store raw alerts",
+                    extra={
+                        "tenant_id": tenant_id,
+                        "provider_type": provider_type,
+                        "provider_id": provider_id,
+                    },
                 )
-                session.add(alert)
 
         session.commit()
 
