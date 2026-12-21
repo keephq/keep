@@ -52,7 +52,7 @@ A user whose token carries no group matching any `KEEP_OIDC_*_ROLES` list gets
 | Variable | Description | Default |
 |----------|-------------|---------|
 | `AUTH_TYPE` | Set to `OIDC` | `NOAUTH` |
-| `KEEP_OIDC_ISSUER` | (**required**) Issuer URL, e.g. `https://dex.example.com` or `https://kc.example.com/realms/keep` | — |
+| `KEEP_OIDC_ISSUER` | (**required**) Issuer URL, e.g. `https://dex.example.com` or `https://kc.example.com/realms/keep`. Must match the `issuer` value in the provider's discovery document exactly, including any trailing slash. | — |
 | `KEEP_OIDC_CLIENT_ID` | (**required**) OAuth2 client id registered at the provider | — |
 | `KEEP_OIDC_ADMIN_ROLES` | Comma-separated provider groups mapped to the `admin` role | empty |
 | `KEEP_OIDC_NOC_ROLES` | Comma-separated provider groups mapped to the `noc` role | empty |
@@ -202,7 +202,8 @@ Notes:
      scope mapping (Authentik's default "groups" property mapping emits the
      `groups` claim).
 2. The issuer is shown on the provider page:
-   `https://authentik.example.com/application/o/<slug>/`.
+   `https://authentik.example.com/application/o/<slug>/`. Set
+   `KEEP_OIDC_ISSUER` to this value with the trailing slash.
 3. Assign users to keep groups (`keep-admins`/`keep-noc`) and use the same env
    variables as in the examples above.
 
@@ -229,6 +230,7 @@ Notes:
 | `401 Invalid token: Signature` | Provider keys rotated and JWKS cache holds old keys — it refreshes automatically on the next request; check `KEEP_OIDC_JWKS_URL` if you pinned it. |
 | `403 No valid role found` | The token has no group from `KEEP_OIDC_*_ROLES`. For Keycloak check the Group Membership mapper and the "Full group path" setting (`/keep-admins` vs `keep-admins`). |
 | Redirect URI rejected at the provider | The client's allowed redirect URIs must contain exactly `https://<your-keep-domain>/api/auth/callback/oidc`. |
+| `401 Token validation failed: Discovery issuer mismatch` | `KEEP_OIDC_ISSUER` differs from the `issuer` in the provider's discovery document. Copy the value exactly, including or omitting the trailing slash as the provider does. With `KEEP_OIDC_JWKS_URL` pinned, the same mismatch shows as `401 Invalid token: Invalid issuer`. |
 | UI error after login, backend logs `401` | `AUTH_TYPE`/issuer/client id mismatch between keep-ui and keep-api env. |
 | Provider error `invalid_scope` (Keycloak) | The realm has no client scope with the requested name — drop `groups` from `KEEP_OIDC_SCOPES` (the mapper emits the claim anyway). |
 | Provider error `offline_tokens_not_allowed` / `not_allowed` (Keycloak) | The client does not allow offline tokens — drop `offline_access` from `KEEP_OIDC_SCOPES` or enable offline access for the client. |
