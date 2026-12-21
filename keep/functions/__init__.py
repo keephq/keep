@@ -22,13 +22,31 @@ logger = logging.getLogger(__name__)
 _len = len
 
 
+def _to_number(value) -> int | float:
+    """Convert an arithmetic argument to a number.
+
+    Integers (and strings holding integers) stay ``int`` so integer arithmetic
+    keeps returning integers, while decimal values such as ``1.5`` or ``"12.50"``
+    (e.g. the output of ``keep.get_firing_time``) are kept as ``float`` instead
+    of crashing or being truncated by ``int()``.
+    """
+    if isinstance(value, (int, float)):
+        return value
+    value = str(value).strip()
+    try:
+        return int(value)
+    except ValueError:
+        number = float(value)
+        return int(number) if number.is_integer() else number
+
+
 def add(*args) -> [int, float]:
-    args = list(map(int, args))
+    args = list(map(_to_number, args))
     return sum(args)
 
 
 def sub(*args) -> [int, float]:
-    args = list(map(int, args))
+    args = list(map(_to_number, args))
     result = args[0]
     for arg in args[1:]:
         result -= arg
@@ -36,7 +54,7 @@ def sub(*args) -> [int, float]:
 
 
 def mul(*args) -> [int, float]:
-    args = list(map(int, args))
+    args = list(map(_to_number, args))
     result = args[0]
     for arg in args[1:]:
         result *= arg
@@ -44,15 +62,15 @@ def mul(*args) -> [int, float]:
 
 
 def div(*args) -> [int, float]:
-    args = list(map(int, args))
+    args = list(map(_to_number, args))
     result = args[0]
     for arg in args[1:]:
         result /= arg
-    return int(result) if result.is_integer() else result
+    return int(result) if float(result).is_integer() else result
 
 
 def mod(*args) -> [int, float]:
-    args = list(map(int, args))
+    args = list(map(_to_number, args))
     result = args[0]
     for arg in args[1:]:
         result %= arg
@@ -60,7 +78,7 @@ def mod(*args) -> [int, float]:
 
 
 def exp(*args) -> [int, float]:
-    args = list(map(int, args))
+    args = list(map(_to_number, args))
     result = args[0]
     for arg in args[1:]:
         result **= arg
@@ -68,7 +86,7 @@ def exp(*args) -> [int, float]:
 
 
 def fdiv(*args) -> [int, float]:
-    args = list(map(int, args))
+    args = list(map(_to_number, args))
     result = args[0]
     for arg in args[1:]:
         result //= arg
