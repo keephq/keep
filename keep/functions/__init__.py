@@ -259,10 +259,19 @@ def to_timestamp(dt: datetime.datetime | str = "") -> int:
     return int(_assume_utc(dt).timestamp())
 
 
-def datetime_compare(t1: datetime = None, t2: datetime = None) -> float:
+def datetime_compare(
+    t1: datetime.datetime | str = None, t2: datetime.datetime | str = None
+) -> float:
+    # Workflow templates pass literal arguments as strings, e.g.
+    # keep.datetime_compare("2024-01-01T10:00:00", "2024-01-01T00:00:00")
+    if isinstance(t1, str):
+        t1 = to_utc(t1)
+    if isinstance(t2, str):
+        t2 = to_utc(t2)
     if not t1 or not t2:
         return 0
-    diff = (t1 - t2).total_seconds() / 3600
+    # A naive datetime is read as UTC, so it can be compared with an aware one
+    diff = (_assume_utc(t1) - _assume_utc(t2)).total_seconds() / 3600
     return diff
 
 
