@@ -404,5 +404,39 @@
   ],
   "footerSocials": {
     "github": "https://github.com/keephq/keep"
-  }
+  },
+  "redirects": [
+    {
+      "source": "/overview/correlation",
+      "destination": "/overview/correlation-rules"
+    },
+    {
+      "source": "/providers/documentation/postgres-provider",
+      "destination": "/providers/documentation/postgresql-provider"
+    },
+    {
+      "source": "/providers/documentation/microsoft-planner-provider",
+      "destination": "/providers/documentation/planner-provider"
+    },
+    {
+      "source": "/providers/documentation/discord",
+      "destination": "/providers/documentation/discord-provider"
+    },
+    {
+      "source": "/overview/presets",
+      "destination": "/alerts/presets"
+    },
+    {
+      "source": "/deployment/secret-manager",
+      "destination": "/deployment/secret-store"
+    },
+    {
+      "source": "/overview/comparison",
+      "destination": "/overview/comparisons"
+    },
+    {
+      "source": "/providers/documentation/pingdom_provider",
+      "destination": "/providers/documentation/pingdom-provider"
+    }
+  ]
 }
