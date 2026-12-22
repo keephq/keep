@@ -23,7 +23,14 @@ Note: To add authentication VMAuth should be configured. For more information, r
 
 ### Bearer
 - `Bearer Token` : The bearer token to use for authentication.
-- `X-Scope-OrgID Header`: The organization ID to use for VictoriaLogs Multi-tenancy support. (Optional)
+- `X-Scope-OrgID Header`: An optional header for proxies that use it. VictoriaLogs native multi-tenancy uses `AccountID` and `ProjectID` instead.
+
+### Multi-tenancy
+
+For VictoriaLogs native multi-tenancy, set the optional `account_id` and
+`project_id` provider configuration fields. Keep sends them as `AccountID` and
+`ProjectID` headers on provider queries. If they are omitted, VictoriaLogs uses
+its default tenant.
 
 ## Querying VictoriaLogs
 
@@ -57,6 +64,12 @@ The VictoriaLogs provider allows you to query logs from VictoriaLogs through the
     - `start`: The start time for the query.
     - `end`: The end time for the query.
     - `step`: The step for the query.
+
+The `query_logs` provider method exposes a bounded LogsQL query to incident
+chat and workflows. It returns matching log records, with a default limit of
+20 and a maximum of 1,000. Queries without an explicit `_time` filter are
+restricted to the `time_range` parameter, which defaults to `1h`. The configured
+tenant IDs are used automatically; callers do not choose tenant IDs per query.
 
 ## Useful Links
 
