@@ -19,6 +19,49 @@ To connect to Kubernetes, follow below steps:
 
 - This provider allows you to interact with Kubernetes to perform rollout restart or pods listing actions.
 
+## Examples
+
+### Fetch pod logs
+
+```yaml
+steps:
+  - name: get-pod-logs
+    provider:
+      type: kubernetes
+      config: "{{ providers.kubernetes }}"
+      with:
+        command_type: get_logs
+        namespace: production
+        pod_name: web-app-789-xyz
+        container_name: web
+        tail_lines: 200
+```
+
+Use `get_deployment_logs` with `deployment_name` instead of `pod_name` to collect logs from every pod in a deployment, or `get_events` to inspect namespace and pod events.
+
+### Restart a pod after matching log errors
+
+The following action restarts the pod only when at least one returned log line matches `ERROR`, `Exception`, or `Traceback`:
+
+```yaml
+actions:
+  - name: restart-pod-after-errors
+    if: >-
+      {{ steps.get-pod-logs.results | select('search', 'ERROR|Exception|Traceback') | list | length > 0 }}
+    provider:
+      type: kubernetes
+      config: "{{ providers.kubernetes }}"
+      with:
+        action: restart_pod
+        namespace: production
+        pod_name: web-app-789-xyz
+        message: Restarting the pod after an error was found in its logs
+```
+
+For a deployment rollout instead of deleting a single pod, use `action: rollout_restart`, set `kind: deployment`, and provide the deployment `name` and `namespace`.
+
+A complete alert-triggered workflow with log collection, events, conditional pod restart and deployment rollout is available at [`examples/workflows/kubernetes_pod_restart.yml`](https://github.com/keephq/keep/blob/main/examples/workflows/kubernetes_pod_restart.yml).
+
 ## Useful Links
 
 - [Access Kubernetes Cluster](https://kubernetes.io/docs/tasks/access-application-cluster/access-cluster/)
