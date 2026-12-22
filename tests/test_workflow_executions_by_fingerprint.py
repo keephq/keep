@@ -4,7 +4,7 @@ from unittest.mock import MagicMock
 from keep.api.core.db import get_last_workflow_workflow_to_alert_executions
 from keep.api.core.dependencies import SINGLE_TENANT_UUID
 from keep.api.models.db.workflow import WorkflowExecution, WorkflowToAlertExecution
-from keep.api.routes.workflows import get_workflow_executions_by_alert_fingerprint
+from keep.api.routes import workflows
 
 
 def _create_workflow_execution(
@@ -94,19 +94,20 @@ def test_route_forwards_optional_alert_fingerprint_query_param(monkeypatch):
         return []
 
     monkeypatch.setattr(
-        "keep.api.routes.workflows.get_last_workflow_workflow_to_alert_executions",
+        workflows,
+        "get_last_workflow_workflow_to_alert_executions",
         fake_query,
     )
     entity = MagicMock(tenant_id="tenant-1")
 
-    get_workflow_executions_by_alert_fingerprint(
+    workflows.get_workflow_executions_by_alert_fingerprint(
         alert_fingerprint="fp-123",
         authenticated_entity=entity,
         session=MagicMock(),
     )
     assert captured == {"tenant_id": "tenant-1", "alert_fingerprint": "fp-123"}
 
-    get_workflow_executions_by_alert_fingerprint(
+    workflows.get_workflow_executions_by_alert_fingerprint(
         alert_fingerprint=None,
         authenticated_entity=entity,
         session=MagicMock(),
