@@ -5868,7 +5868,13 @@ def lock_current_alert(session: Session, tenant_id: str, key: str) -> Optional[A
             .with_for_update(key_share=True)
         ).first()
         alert_id = session.execute(query).scalar_one_or_none()
-    return session.get(Alert, alert_id) if alert_id else None
+    if alert_id is None:
+        return None
+    # MySQL's earlier non-locking reads may have established a snapshot
+    # predating this pointer. Read its target with a current read as well.
+    if dialect == "mysql":
+        return session.get(Alert, alert_id, with_for_update=True, populate_existing=True)
+    return session.get(Alert, alert_id)
 
 
 def set_last_alert(
@@ -5900,14 +5906,11 @@ def set_last_alert(
                 # For example if older alert failed to process
                 # and retried after new one
                 # Ordered deliveries already passed the episode check under
-                # lock. Keep both transitions even within one clock tick.
+                # lock. Worker clocks can be equal or move backwards.
                 if last_alert:
                     current_time = last_alert.timestamp.replace(tzinfo=tz.UTC)
                     incoming_time = alert.timestamp.replace(tzinfo=tz.UTC)
-                if last_alert and (
-                    current_time < incoming_time
-                    or (atomic and current_time == incoming_time)
-                ):
+                if last_alert and (atomic or current_time < incoming_time):
                     logger.info(
                         f"Update last alert for `{fingerprint}`: {last_alert.alert_id} -> {alert.id}",
                         extra={

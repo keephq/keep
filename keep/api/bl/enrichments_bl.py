@@ -4,6 +4,8 @@ import json
 import logging
 import re
 import uuid
+from collections.abc import Callable
+from functools import partial
 from uuid import UUID
 
 import celpy
@@ -130,7 +132,12 @@ class EnrichmentsBl:
         return self.run_extraction_rules(event, pre=False, rules=[rule])
 
     def run_extraction_rules(
-        self, event: AlertDto | dict, pre=False, rules: list[ExtractionRule] = None
+        self,
+        event: AlertDto | dict,
+        pre=False,
+        rules: list[ExtractionRule] = None,
+        *,
+        pending_writes: list[Callable[[], None]] | None = None,
     ) -> AlertDto | dict:
         """
         Run the extraction rules for the event
@@ -252,7 +259,8 @@ class EnrichmentsBl:
                 # we don't override source
                 match_dict.pop("source", None)
                 event.update(match_dict)
-                self.enrich_entity(
+                write = partial(
+                    self.enrich_entity,
                     fingerprint,
                     match_dict,
                     action_type=ActionType.EXTRACTION_RULE_ENRICH,
@@ -260,6 +268,12 @@ class EnrichmentsBl:
                     action_description=f"Alert enriched with extraction from rule `{rule.name}`",
                     should_exist=False,
                 )
+                # Ordered deliveries must be accepted and old disposable
+                # fields cleared before persisting the new extracted values.
+                if pending_writes is None:
+                    write()
+                else:
+                    pending_writes.append(write)
                 self._add_enrichment_log(
                     "Event enriched with extraction rule",
                     "info",

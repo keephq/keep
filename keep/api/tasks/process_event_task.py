@@ -14,6 +14,7 @@ import dateutil
 from arq import Retry
 from fastapi.datastructures import FormData
 from opentelemetry import trace
+from sqlalchemy.exc import OperationalError
 from sqlmodel import Session
 
 # internals
@@ -155,6 +156,84 @@ def _stale_grafana_delivery(session, tenant_id, provider_id, event, start):
     )
 
 
+def _publish_alert(
+    session, tenant_id, provider_type, provider_id, formatted_event, start, timestamp_forced
+) -> Alert | None:
+    """Retry the locked comparison and both writes together, never the whole batch."""
+    for attempt in range(3):
+        try:
+            if start is not None and _stale_grafana_delivery(
+                session, tenant_id, provider_id, formatted_event, start
+            ):
+                if KEEP_AUDIT_EVENTS_ENABLED:
+                    session.add(
+                        AlertAudit(
+                            tenant_id=tenant_id,
+                            fingerprint=formatted_event.fingerprint,
+                            status=formatted_event.status,
+                            action=ActionType.DEDUPLICATED.value,
+                            user_id="system",
+                            description=f"Ignored stale Grafana {formatted_event.status} starting {start.isoformat()}",
+                        )
+                    )
+                session.commit()
+                return None
+
+            __validate_last_received(formatted_event)
+
+            alert_args = {
+                "tenant_id": tenant_id,
+                "provider_type": (
+                    provider_type if provider_type else formatted_event.source[0]
+                ),
+                "event": formatted_event.dict(),
+                "provider_id": provider_id,
+                "fingerprint": formatted_event.fingerprint,
+                "alert_hash": formatted_event.alert_hash,
+            }
+            alert_args = sanitize_alert(alert_args)
+            if timestamp_forced is not None:
+                alert_args["timestamp"] = timestamp_forced
+
+            alert = Alert(**alert_args)
+            session.add(alert)
+            session.flush()
+
+            if KEEP_AUDIT_EVENTS_ENABLED:
+                audit = AlertAudit(
+                    tenant_id=tenant_id,
+                    fingerprint=formatted_event.fingerprint,
+                    action=(
+                        ActionType.AUTOMATIC_RESOLVE.value
+                        if formatted_event.status == AlertStatus.RESOLVED.value
+                        else ActionType.TIGGERED.value
+                    ),
+                    user_id="system",
+                    description=f"Alert recieved from provider with status {formatted_event.status}",
+                )
+                session.add(audit)
+
+            if start is None:
+                session.commit()
+                session.flush()
+                set_last_alert(tenant_id, alert, session=session)
+            else:
+                set_last_alert(tenant_id, alert, session=session, atomic=True)
+            return alert
+        except OperationalError as exc:
+            # Only retry known lock conflicts, never an ambiguous commit failure.
+            code = exc.orig.args[0] if exc.orig.args else None
+            retryable = (
+                code in (1205, 1213)
+                or getattr(exc.orig, "pgcode", None) in ("40P01", "40001")
+                or "database is locked" in str(exc.orig).lower()
+            )
+            if start is None or not retryable or attempt == 2:
+                raise
+            session.rollback()
+            time.sleep(0.05 * (2 ** attempt))
+
+
 def __save_to_db(
     tenant_id,
     provider_type,
@@ -204,6 +283,10 @@ def __save_to_db(
                     action_callee="system",
                     action_description="Alert lastReceived enriched on deduplication",
                 )
+
+        # Do not roll back batch-level raw payloads with a single delivery.
+        if provider_type == "grafana" and KEEP_STORE_RAW_ALERTS:
+            session.commit()
 
         enriched_formatted_events = []
         saved_alerts = []
@@ -269,8 +352,14 @@ def __save_to_db(
                 dispose(formatted_event)
 
             # Post format enrichment
+            pending_writes = []
             try:
-                formatted_event = enrichments_bl.run_extraction_rules(formatted_event)
+                if start is None:
+                    formatted_event = enrichments_bl.run_extraction_rules(formatted_event)
+                else:
+                    formatted_event = enrichments_bl.run_extraction_rules(
+                        formatted_event, pending_writes=pending_writes
+                    )
             except Exception:
                 logger.exception(
                     "Failed to run post-formatting extraction rules",
@@ -280,68 +369,22 @@ def __save_to_db(
                     },
                 )
 
-            if start is not None and _stale_grafana_delivery(
-                session, tenant_id, provider_id, formatted_event, start
-            ):
-                if KEEP_AUDIT_EVENTS_ENABLED:
-                    session.add(
-                        AlertAudit(
-                            tenant_id=tenant_id,
-                            fingerprint=formatted_event.fingerprint,
-                            status=formatted_event.status,
-                            action=ActionType.DEDUPLICATED.value,
-                            user_id="system",
-                            description=f"Ignored stale Grafana {formatted_event.status} starting {start.isoformat()}",
-                        )
-                    )
-                session.commit()
+            alert = _publish_alert(
+                session, tenant_id, provider_type, provider_id, formatted_event,
+                start, timestamp_forced,
+            )
+            if alert is None:
                 continue
-
-            __validate_last_received(formatted_event)
-
-            alert_args = {
-                "tenant_id": tenant_id,
-                "provider_type": (
-                    provider_type if provider_type else formatted_event.source[0]
-                ),
-                "event": formatted_event.dict(),
-                "provider_id": provider_id,
-                "fingerprint": formatted_event.fingerprint,
-                "alert_hash": formatted_event.alert_hash,
-            }
-            alert_args = sanitize_alert(alert_args)
-            if timestamp_forced is not None:
-                alert_args["timestamp"] = timestamp_forced
-
-            alert = Alert(**alert_args)
-            session.add(alert)
-            session.flush()
             saved_alerts.append(alert)
-            alert_id = alert.id
-            formatted_event.event_id = str(alert_id)
-
-            if KEEP_AUDIT_EVENTS_ENABLED:
-                audit = AlertAudit(
-                    tenant_id=tenant_id,
-                    fingerprint=formatted_event.fingerprint,
-                    action=(
-                        ActionType.AUTOMATIC_RESOLVE.value
-                        if formatted_event.status == AlertStatus.RESOLVED.value
-                        else ActionType.TIGGERED.value
-                    ),
-                    user_id="system",
-                    description=f"Alert recieved from provider with status {formatted_event.status}",
-                )
-                session.add(audit)
-
-            if start is None:
-                session.commit()
-                session.flush()
-                set_last_alert(tenant_id, alert, session=session)
-            else:
-                set_last_alert(tenant_id, alert, session=session, atomic=True)
-                # Disposing enrichments may commit and release the ordering lock.
+            formatted_event.event_id = str(alert.id)
+            if start is not None:
                 dispose(formatted_event)
+                for write in pending_writes:
+                    try:
+                        write()
+                    except Exception:
+                        session.rollback()
+                        logger.exception("Failed to persist extraction enrichment")
 
             # Mapping
             try:
