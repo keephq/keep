@@ -8,7 +8,7 @@ import { getSession, signOut as signOutClient } from "next-auth/react";
 import { GuestSession } from "@/types/auth";
 import { AuthType } from "@/utils/authenticationType";
 
-const REFRESHABLE_AUTH_TYPES = new Set<AuthType>([
+const REFRESHABLE_AUTH_TYPES = new Set<InternalConfig["AUTH_TYPE"]>([
   AuthType.KEYCLOAK,
   AuthType.OKTA,
   AuthType.ONELOGIN,

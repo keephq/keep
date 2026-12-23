@@ -1,6 +1,7 @@
 import { render, waitFor } from "@testing-library/react";
 import { getProviders, signIn } from "next-auth/react";
 import SignInForm from "../SignInForm";
+import type { ClientSafeProvider } from "next-auth/lib/client";
 
 jest.mock("next-auth/react", () => ({
   getProviders: jest.fn(),
@@ -13,7 +14,7 @@ jest.mock("@/app/actions/authactions", () => ({
 }));
 
 const getProvidersMock = getProviders as jest.MockedFunction<
-  typeof getProviders
+  () => Promise<Record<string, ClientSafeProvider> | null>
 >;
 
 beforeEach(() => {
@@ -25,6 +26,7 @@ beforeEach(() => {
       type: "oidc",
       signinUrl: "/api/auth/signin/oidc",
       callbackUrl: "/api/auth/callback/oidc",
+      redirectTo: "/api/auth/signin/oidc",
     },
   });
 });

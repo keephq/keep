@@ -82,8 +82,14 @@ function mapOidcGroupsToRole(groups: unknown): string {
   return "user";
 }
 
-function getBearerExpiration(bearerToken: string, expiresIn: number): number {
+function getBearerExpiration(
+  bearerToken: string | undefined,
+  expiresIn: number
+): number {
   const expiresAt = Date.now() + expiresIn * 1000;
+  if (!bearerToken) {
+    return expiresAt;
+  }
   try {
     const payload = JSON.parse(
       Buffer.from(bearerToken.split(".")[1], "base64url").toString()

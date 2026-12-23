@@ -1,9 +1,17 @@
-const { TextDecoder, TextEncoder } = require("node:util");
-const { ReadableStream } = require("node:stream/web");
-Object.assign(globalThis, { TextDecoder, TextEncoder, ReadableStream });
+const nodeUtil = require("node:util") as typeof import("node:util");
+const streamWeb = require("node:stream/web") as typeof import("node:stream/web");
+Object.assign(globalThis, {
+  TextDecoder: nodeUtil.TextDecoder,
+  TextEncoder: nodeUtil.TextEncoder,
+  ReadableStream: streamWeb.ReadableStream,
+});
 
-const { Headers, Request, Response } = require("undici") as typeof import("undici");
-Object.assign(globalThis, { Headers, Request, Response });
+const undici = require("undici") as typeof import("undici");
+Object.assign(globalThis, {
+  Headers: undici.Headers,
+  Request: undici.Request,
+  Response: undici.Response,
+});
 
 const { NextRequest } = require("next/server") as typeof import("next/server");
 const { middleware } = require("../middleware") as typeof import("../middleware");
@@ -23,10 +31,17 @@ jest.mock("next-auth", () => ({
 describe("middleware authentication redirect", () => {
   it("preserves the complete original URL in the sign-in callback", async () => {
     const request = new NextRequest(
-      "http://localhost/alerts/feed?preset=foo&view=all"
+      "http://localhost/alerts/feed?preset=foo&view=all",
+      {}
     );
 
-    const response = await middleware(request);
+    const response = await middleware(
+      request,
+      {} as Parameters<typeof middleware>[1]
+    );
+    if (!response) {
+      throw new Error("Expected middleware to return a redirect response");
+    }
     const location = response.headers.get("location");
 
     expect(location).not.toBeNull();
