@@ -5838,8 +5838,46 @@ def get_last_alert_by_fingerprint(
         return session.exec(query).first()
 
 
+def lock_current_alert(session: Session, tenant_id: str, key: str) -> Optional[Alert]:
+    """Lock an alert stream until its new LastAlert pointer has been committed."""
+    dialect = session.get_bind().dialect.name
+    if dialect == "sqlite":
+        # SQLite ignores FOR UPDATE. Acquire the writer lock before reading.
+        connection = session.connection()
+        if not connection.connection.driver_connection.in_transaction:
+            connection.exec_driver_sql("BEGIN IMMEDIATE")
+        else:
+            session.execute(
+                update(LastAlert)
+                .where(LastAlert.tenant_id == tenant_id, LastAlert.fingerprint == key)
+                .values(timestamp=LastAlert.timestamp)
+            )
+    query = (
+        select(LastAlert.alert_id)
+        .where(LastAlert.tenant_id == tenant_id, LastAlert.fingerprint == key)
+        .with_for_update()
+        .with_hint(LastAlert, "WITH (UPDLOCK, HOLDLOCK)", dialect_name="mssql")
+    )
+    alert_id = session.execute(query).scalar_one_or_none()
+    if alert_id is None and dialect == "postgresql":
+        # No row to lock on concurrent first deliveries. Serialize creation
+        # without blocking foreign key checks, then recheck the pointer.
+        session.execute(
+            select(Tenant.id)
+            .where(Tenant.id == tenant_id)
+            .with_for_update(key_share=True)
+        ).first()
+        alert_id = session.execute(query).scalar_one_or_none()
+    return session.get(Alert, alert_id) if alert_id else None
+
+
 def set_last_alert(
-    tenant_id: str, alert: Alert, session: Optional[Session] = None, max_retries=3
+    tenant_id: str,
+    alert: Alert,
+    session: Optional[Session] = None,
+    max_retries=3,
+    *,
+    atomic: bool = False,
 ) -> None:
     fingerprint = alert.fingerprint
     logger.info(f"Setting last alert for `{fingerprint}`")
@@ -5861,10 +5899,15 @@ def set_last_alert(
                 # To prevent rare, but possible race condition
                 # For example if older alert failed to process
                 # and retried after new one
-                if last_alert and last_alert.timestamp.replace(
-                    tzinfo=tz.UTC
-                ) < alert.timestamp.replace(tzinfo=tz.UTC):
-
+                # Ordered deliveries already passed the episode check under
+                # lock. Keep both transitions even within one clock tick.
+                if last_alert:
+                    current_time = last_alert.timestamp.replace(tzinfo=tz.UTC)
+                    incoming_time = alert.timestamp.replace(tzinfo=tz.UTC)
+                if last_alert and (
+                    current_time < incoming_time
+                    or (atomic and current_time == incoming_time)
+                ):
                     logger.info(
                         f"Update last alert for `{fingerprint}`: {last_alert.alert_id} -> {alert.id}",
                         extra={
@@ -5893,6 +5936,10 @@ def set_last_alert(
                 session.commit()
                 break
             except OperationalError as ex:
+                # Retrying just the pointer after rollback would lose the alert
+                # and the lock. Let the caller retry the entire delivery.
+                if atomic:
+                    raise
                 if "no such savepoint" in ex.args[0]:
                     logger.info(
                         f"No such savepoint while updating lastalert for `{fingerprint}`, retry #{attempt}"
@@ -5911,6 +5958,8 @@ def set_last_alert(
                         raise ex
                     continue
             except NoActiveSqlTransaction:
+                if atomic:
+                    raise
                 logger.exception(
                     f"No active sql transaction while updating lastalert for `{fingerprint}`, retry #{attempt}",
                     extra={
@@ -5930,6 +5979,7 @@ def set_last_alert(
             )
             # break the retry loop
             break
+
 
 def set_maintenance_windows_trace(alert: Alert, maintenance_w: MaintenanceWindowRule,  session: Optional[Session] = None):
     mw_id = str(maintenance_w.id)

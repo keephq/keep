@@ -28,6 +28,7 @@ from keep.api.core.db import (
     get_alerts_by_fingerprint,
     get_all_presets_dtos,
     get_enrichment_with_session,
+    lock_current_alert,
     get_last_alert_hashes_by_fingerprints,
     get_session_sync,
     get_started_at_for_alerts,
@@ -127,6 +128,33 @@ def __validate_last_received(event):
             ).isoformat()
 
 
+def _grafana_start(value):
+    try:
+        start = datetime.datetime.fromisoformat(value)
+    except (ValueError, TypeError):
+        return None
+    return start if start.tzinfo and start.year > 1 else None
+
+
+def _stale_grafana_delivery(session, tenant_id, provider_id, event, start):
+    """Serialize the comparison with LastAlert publication in the same transaction."""
+    previous = lock_current_alert(session, tenant_id, event.fingerprint)
+    if (
+        not previous
+        or previous.provider_type != "grafana"
+        or previous.provider_id != provider_id
+    ):
+        return False
+    prior = _grafana_start(previous.event.get("grafanaStartsAt"))
+    if prior is None:
+        return False
+    return start < prior or (
+        start == prior
+        and previous.event.get("status") == AlertStatus.RESOLVED.value
+        and event.status == AlertStatus.FIRING.value
+    )
+
+
 def __save_to_db(
     tenant_id,
     provider_type,
@@ -185,6 +213,18 @@ def __save_to_db(
             tenant_id, fingerprints, session=session
         )
 
+        def dispose(formatted_event):
+            try:
+                enrichments_bl.dispose_enrichments(formatted_event.fingerprint)
+            except Exception:
+                logger.exception(
+                    "Failed to dispose enrichments",
+                    extra={
+                        "tenant_id": tenant_id,
+                        "fingerprint": formatted_event.fingerprint,
+                    },
+                )
+
         for formatted_event in formatted_events:
             formatted_event.pushed = True
 
@@ -220,17 +260,13 @@ def __save_to_db(
                     formatted_event, previous_alert
                 )
 
-            # Dispose enrichments that needs to be disposed
-            try:
-                enrichments_bl.dispose_enrichments(formatted_event.fingerprint)
-            except Exception:
-                logger.exception(
-                    "Failed to dispose enrichments",
-                    extra={
-                        "tenant_id": tenant_id,
-                        "fingerprint": formatted_event.fingerprint,
-                    },
-                )
+            start = (
+                _grafana_start(getattr(formatted_event, "grafanaStartsAt", None))
+                if provider_type == "grafana"
+                else None
+            )
+            if start is None:
+                dispose(formatted_event)
 
             # Post format enrichment
             try:
@@ -243,6 +279,23 @@ def __save_to_db(
                         "fingerprint": formatted_event.fingerprint,
                     },
                 )
+
+            if start is not None and _stale_grafana_delivery(
+                session, tenant_id, provider_id, formatted_event, start
+            ):
+                if KEEP_AUDIT_EVENTS_ENABLED:
+                    session.add(
+                        AlertAudit(
+                            tenant_id=tenant_id,
+                            fingerprint=formatted_event.fingerprint,
+                            status=formatted_event.status,
+                            action=ActionType.DEDUPLICATED.value,
+                            user_id="system",
+                            description=f"Ignored stale Grafana {formatted_event.status} starting {start.isoformat()}",
+                        )
+                    )
+                session.commit()
+                continue
 
             __validate_last_received(formatted_event)
 
@@ -281,9 +334,14 @@ def __save_to_db(
                 )
                 session.add(audit)
 
-            session.commit()
-            session.flush()
-            set_last_alert(tenant_id, alert, session=session)
+            if start is None:
+                session.commit()
+                session.flush()
+                set_last_alert(tenant_id, alert, session=session)
+            else:
+                set_last_alert(tenant_id, alert, session=session, atomic=True)
+                # Disposing enrichments may commit and release the ordering lock.
+                dispose(formatted_event)
 
             # Mapping
             try:
