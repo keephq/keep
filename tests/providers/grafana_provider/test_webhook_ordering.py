@@ -10,15 +10,16 @@ from keep.api.models.db.alert import Alert, AlertAudit, LastAlert
 from keep.api.tasks import process_event_task as task
 
 
-# 测试目的：通过真实 Grafana 格式化、去重和数据库写入验证乱序与正常复发。
-# 预期结果：同轮恢复优先，旧恢复不关闭新轮，缺失或非法时间保持到达顺序。
 @pytest.mark.parametrize(
     "steps, expected, accepted",
     [
+        # A delayed firing must not reopen a resolved alert.
         ("rf", "resolved", 1),
         ("frf", "resolved", 2),
+        # A new start wins even if the previous resolution arrives last.
         ("frn", "firing", 3),
         ("nr", "firing", 1),
+        # Missing or invalid startsAt falls back to delivery order.
         ("rm", "firing", 2),
         ("ri", "firing", 2),
     ],
@@ -63,7 +64,7 @@ def test_webhook_ordering(db_session, monkeypatch, steps, expected, accepted):
     current = db_session.get(Alert, last.alert_id)
     assert current.event["status"] == expected
     if steps == "frn":
-        # All three writes use the same DB clock tick. B must still win.
+        # All three writes share a timestamp, so startsAt breaks the tie.
         assert current.event["grafanaStartsAt"] == "2026-01-01T00:05:00Z"
     if steps in ("rf", "frf"):
         assert current.event["grafanaStartsAt"] == "2026-01-01T01:00:00+01:00"
@@ -82,8 +83,6 @@ def test_webhook_ordering(db_session, monkeypatch, steps, expected, accepted):
         assert any("stale Grafana" in entry.description for entry in audits)
 
 
-# 测试目的：验证发布最新状态失败时告警写入同样回滚，避免重试前产生下游副作用。
-# 预期结果：模拟 LastAlert 写入异常后不存在告警或指针，工作流没有收到事件。
 def test_failed_publication_rolls_back_alert(db_session, monkeypatch):
     from sqlalchemy import event
     from sqlalchemy.exc import OperationalError
@@ -98,6 +97,7 @@ def test_failed_publication_rolls_back_alert(db_session, monkeypatch):
         attempted.append(True)
         raise OperationalError("publish", {}, RuntimeError("test failure"))
 
+    # A failed LastAlert insert must roll back the alert before workflows run.
     event.listen(LastAlert, "before_insert", fail_publication)
     try:
         task.process_event(
