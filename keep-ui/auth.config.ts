@@ -82,6 +82,19 @@ function mapOidcGroupsToRole(groups: unknown): string {
   return "user";
 }
 
+function getBearerExpiration(bearerToken: string, expiresIn: number): number {
+  const expiresAt = Date.now() + expiresIn * 1000;
+  try {
+    const payload = JSON.parse(
+      Buffer.from(bearerToken.split(".")[1], "base64url").toString()
+    );
+    if (typeof payload.exp === "number") {
+      return Math.min(payload.exp * 1000, expiresAt);
+    }
+  } catch {}
+  return expiresAt;
+}
+
 async function refreshAccessToken(token: any) {
   let issuerUrl = "";
   let clientId = "";
@@ -161,7 +174,13 @@ async function refreshAccessToken(token: any) {
     return {
       ...token,
       accessToken: refreshedAccessToken,
-      accessTokenExpires: Date.now() + (refreshedTokens.expires_in || 3600) * 1000,
+      accessTokenExpires:
+        authType === AuthType.OIDC
+          ? getBearerExpiration(
+              refreshedAccessToken,
+              refreshedTokens.expires_in || 3600
+            )
+          : Date.now() + (refreshedTokens.expires_in || 3600) * 1000,
       refreshToken: refreshedTokens.refresh_token ?? token.refreshToken,
     };
   } catch (error) {
@@ -566,7 +585,12 @@ export const config = {
         if (authType === AuthType.KEYCLOAK || authType === AuthType.OKTA || authType === AuthType.ONELOGIN || authType === AuthType.OIDC) {
           token.refreshToken = account.refresh_token;
           token.accessTokenExpires =
-            Date.now() + (account.expires_in as number) * 1000;
+            authType === AuthType.OIDC
+              ? getBearerExpiration(
+                  accessToken,
+                  account.expires_in as number
+                )
+              : Date.now() + (account.expires_in as number) * 1000;
         }
       } else if (
         (authType === AuthType.KEYCLOAK || authType === AuthType.OKTA || authType === AuthType.ONELOGIN || authType === AuthType.OIDC) &&
