@@ -438,7 +438,9 @@ def test_multi_sort_asc_dsc(
         ).to_have_count(len(filtered_alerts))
         browser.locator("[data-testid='settings-button']").click()
         settings_panel_locator = browser.locator("[data-testid='settings-panel']")
-        settings_panel_locator.locator("input[type='text']").type("tags.")
+        settings_panel_locator.locator(
+            "[data-testid='panel-columns'] input[type='text']"
+        ).type("tags.")
         settings_panel_locator.locator("input[name='tags.customerName']").click()
         settings_panel_locator.locator("input[name='tags.alertIndex']").click()
         settings_panel_locator.locator(
