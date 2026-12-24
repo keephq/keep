@@ -5,8 +5,11 @@ import {
   createTable,
   flexRender,
   getCoreRowModel,
+  getGroupedRowModel,
+  useReactTable,
 } from "@tanstack/react-table";
 import { AlertDto } from "@/entities/alerts/model";
+import { Severity } from "@/entities/alerts/model/types";
 import { useAlertTableCols } from "../alert-table-utils";
 import { useLocalStorage } from "@/utils/hooks/useLocalStorage";
 import { TimeFormatOption } from "../alert-table-time-format";
@@ -586,5 +589,87 @@ describe("useAlertTableCols label columns", () => {
     );
 
     expect(screen.queryByTestId("label-badge")).toBeNull();
+  });
+});
+
+const alertBySeverity = (
+  fingerprint: string,
+  name: string,
+  severity: Severity
+): AlertDto =>
+  ({
+    id: fingerprint,
+    event_id: fingerprint,
+    name,
+    severity,
+    status: "firing",
+    lastReceived: new Date("2026-01-01T10:00:00.000Z"),
+    environment: "production",
+    source: ["grafana"],
+    pushed: true,
+    fingerprint,
+    deleted: false,
+    dismissed: false,
+    ticket_url: "",
+    enriched_fields: [],
+  }) as AlertDto;
+
+interface GroupHarnessProps {
+  alerts: AlertDto[];
+  grouping: string[];
+}
+
+function GroupHarness({ alerts, grouping }: GroupHarnessProps) {
+  const columns = useAlertTableCols({ presetName: "feed" });
+  const table = useReactTable({
+    data: alerts,
+    columns,
+    getRowId: (row) => row.fingerprint,
+    state: { grouping },
+    getCoreRowModel: getCoreRowModel(),
+    getGroupedRowModel: getGroupedRowModel(),
+    enableGrouping: true,
+    enableSorting: true,
+  });
+  return (
+    <div>
+      {table.getRowModel().rows.map((row) => (
+        <div key={row.id} data-testid="table-row" data-row-id={row.id}>
+          {String(row.getIsGrouped())}
+        </div>
+      ))}
+      <span data-testid="severity-can-sort">
+        {String(table.getColumn("severity")?.getCanSort())}
+      </span>
+    </div>
+  );
+}
+
+describe("useAlertTableCols severity grouping", () => {
+  const criticalAndLow = [
+    alertBySeverity("fp-c", "Charlie", Severity.Critical),
+    alertBySeverity("fp-l", "Lima", Severity.Low),
+  ];
+
+  it("keeps the severity column unsortable in a plain table", () => {
+    render(<GroupHarness alerts={criticalAndLow} grouping={[]} />);
+    expect(screen.getByTestId("severity-can-sort").textContent).toBe("false");
+  });
+
+  it("groups rows by severity in first-occurrence order", () => {
+    render(<GroupHarness alerts={criticalAndLow} grouping={["severity"]} />);
+    const rowIds = screen
+      .getAllByTestId("table-row")
+      .map((row) => row.getAttribute("data-row-id"));
+    expect(rowIds).toEqual(["severity:critical", "severity:low"]);
+    const groupedFlags = screen
+      .getAllByTestId("table-row")
+      .map((row) => row.textContent);
+    expect(groupedFlags).toEqual(["true", "true"]);
+  });
+
+  it("keeps the severity column unsortable in the grouped table", () => {
+    render(<GroupHarness alerts={criticalAndLow} grouping={["severity"]} />);
+    expect(screen.getByTestId("severity-can-sort").textContent).toBe("false");
   });
 });

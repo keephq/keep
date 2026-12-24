@@ -22,6 +22,21 @@ export function useSeverityMapping() {
 }
 
 /**
+ * Returns the custom color for a value based on the mapping config, or null
+ * if the mapping is off or has no entry for the value.
+ */
+export function getMappedColorForValue(
+  value: unknown,
+  config: SeverityMappingConfig
+): string | null {
+  if (!config.enabled || !config.sourceField || value == null) {
+    return null;
+  }
+  const color = config.mappings[String(value)];
+  return color && color.startsWith("#") ? color : null;
+}
+
+/**
  * Returns the custom color for an alert based on the mapping config,
  * or null if no mapping applies.
  */
@@ -32,15 +47,8 @@ export function getMappedColor(
   if (!config.enabled || !config.sourceField) {
     return null;
   }
-
-  const value = getNestedValue(alert, config.sourceField);
-  if (value != null) {
-    const stringValue = String(value);
-    const color = config.mappings[stringValue];
-    if (color && color.startsWith("#")) {
-      return color;
-    }
-  }
-
-  return null;
+  return getMappedColorForValue(
+    getNestedValue(alert, config.sourceField),
+    config
+  );
 }

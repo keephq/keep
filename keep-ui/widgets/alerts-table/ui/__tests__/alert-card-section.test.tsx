@@ -7,7 +7,6 @@ import {
   within,
 } from "@testing-library/react";
 import {
-  ColumnDef,
   getCoreRowModel,
   getGroupedRowModel,
   Row,
@@ -86,6 +85,7 @@ interface SectionHarnessProps {
   sectionIndex?: number;
   allSections?: boolean;
   isExpanded?: boolean;
+  additionalCols?: string[];
   onToggle?: () => void;
   onInitialized?: (sectionKey: string) => void;
   onRowClick?: (alert: AlertDto) => void;
@@ -97,6 +97,7 @@ function SectionHarness({
   sectionIndex = 0,
   allSections = false,
   isExpanded = true,
+  additionalCols = ["labels.env"],
   onToggle = () => {},
   onInitialized = () => {},
   onRowClick = () => {},
@@ -105,23 +106,9 @@ function SectionHarness({
     presetName: "feed",
     isCheckboxDisplayed: true,
     isMenuDisplayed: true,
-    additionalColsToGenerate: ["labels.env"],
+    additionalColsToGenerate: additionalCols,
   });
-  // The severity column of useAlertTableCols is a display column without an
-  // accessor and without getGroupingValue, so table-core 8.21 puts every
-  // alert into one severity:undefined group. Inject the obvious grouping
-  // value so the tests exercise one section per severity. The column stays
-  // a display column: only getGroupingValue is added, no accessor, exactly
-  // what the real columns will carry.
-  const columns = baseColumns.map(
-    (column) =>
-      (column.id === "severity"
-        ? {
-            ...column,
-            getGroupingValue: (row: AlertDto) => row.severity,
-          }
-        : column) as ColumnDef<AlertDto>
-  );
+  const columns = baseColumns;
   const [rowSelection] = useState<RowSelectionState>({});
   const table = useReactTable({
     data: alerts,
@@ -455,6 +442,121 @@ describe("AlertCardSection", () => {
     expect(colorMatches(dot.style.backgroundColor, "#123456")).toBe(true);
   });
 
+  it("renders the severity dot for a labels.severity section", () => {
+    setupHarness({
+      alerts: [
+        makeAlert({ fingerprint: "fp-1", labels: { severity: "critical" } }),
+      ],
+      grouping: ["labels.severity"],
+      additionalCols: ["labels.severity"],
+    });
+    const dot = screen.getByTestId("alert-card-section-dot");
+    expect(dot).toHaveClass("bg-red-500");
+  });
+
+  it("colors the labels.severity dot by the label value, not the field", () => {
+    window.localStorage.setItem(
+      "keephq-severity-mapping",
+      JSON.stringify({
+        enabled: true,
+        sourceField: "severity",
+        mappings: { info: "#123456" },
+      })
+    );
+    setupHarness({
+      // The field says critical, the section groups by the label info: the
+      // dot must follow the label value.
+      alerts: [
+        makeAlert({
+          fingerprint: "fp-1",
+          severity: Severity.Critical,
+          labels: { severity: "info" },
+        }),
+      ],
+      grouping: ["labels.severity"],
+      additionalCols: ["labels.severity"],
+    });
+    const dot = screen.getByTestId("alert-card-section-dot");
+    expect(colorMatches(dot.style.backgroundColor, "#123456")).toBe(true);
+  });
+
+  // Pins the three gates of the mapping helper through the dot of a
+  // labels.severity section: off, non-hex, no value.
+  it("keeps the labels.severity dot neutral when the mapping is disabled", () => {
+    window.localStorage.setItem(
+      "keephq-severity-mapping",
+      JSON.stringify({
+        enabled: false,
+        sourceField: "severity",
+        mappings: { info: "#123456" },
+      })
+    );
+    setupHarness({
+      alerts: [
+        makeAlert({
+          fingerprint: "fp-1",
+          severity: Severity.Critical,
+          labels: { severity: "info" },
+        }),
+      ],
+      grouping: ["labels.severity"],
+      additionalCols: ["labels.severity"],
+    });
+    const dot = screen.getByTestId("alert-card-section-dot");
+    expect(dot.style.backgroundColor).toBe("");
+  });
+
+  it("keeps the labels.severity dot neutral for a mapping value that is not hex", () => {
+    window.localStorage.setItem(
+      "keephq-severity-mapping",
+      JSON.stringify({
+        enabled: true,
+        sourceField: "severity",
+        mappings: { info: "red" },
+      })
+    );
+    setupHarness({
+      alerts: [
+        makeAlert({
+          fingerprint: "fp-1",
+          severity: Severity.Critical,
+          labels: { severity: "info" },
+        }),
+      ],
+      grouping: ["labels.severity"],
+      additionalCols: ["labels.severity"],
+    });
+    const dot = screen.getByTestId("alert-card-section-dot");
+    expect(dot.style.backgroundColor).toBe("");
+  });
+
+  it("keeps the labels.severity dot neutral when the section has no value", () => {
+    // The grouped row hands the helper undefined for a missing label (a
+    // null label stringifies to "undefined" too), so the mapping holds an
+    // entry for every no-value key.
+    window.localStorage.setItem(
+      "keephq-severity-mapping",
+      JSON.stringify({
+        enabled: true,
+        sourceField: "severity",
+        mappings: { null: "#123456", undefined: "#123456" },
+      })
+    );
+    setupHarness({
+      alerts: [
+        makeAlert({
+          fingerprint: "fp-1",
+          severity: Severity.Critical,
+          labels: { severity: null },
+        }),
+      ],
+      grouping: ["labels.severity"],
+      additionalCols: ["labels.severity"],
+    });
+    const dot = screen.getByTestId("alert-card-section-dot");
+    expect(dot.style.backgroundColor).toBe("");
+  });
+
   it("renders no dot for a labels.env section", () => {
     setupHarness({
       alerts: [makeAlert({ fingerprint: "fp-1", labels: { env: "prod" } })],
@@ -668,5 +770,33 @@ describe("AlertCardSection sticky cover", () => {
       grouping: ["severity"],
     });
     expect(screen.queryByTestId("alert-card-section-cover")).toBeNull();
+  });
+});
+
+// The model bucket key stringifies object values, so the section title must
+// not fall back to "[object Object]".
+describe("getAlertCardSectionTitle object values", () => {
+  const rowWithValue = (value: unknown) =>
+    ({
+      groupingColumnId: "labels.env",
+      groupingValue: String(value),
+      getValue: (columnId: string) =>
+        columnId === "labels.env" ? value : undefined,
+    }) as unknown as Row<AlertDto>;
+
+  it("titles a section of object-valued labels Multiple Objects", () => {
+    expect(getAlertCardSectionTitle(rowWithValue({ app: "a", db: "b" }))).toBe(
+      "Multiple Objects"
+    );
+  });
+
+  it("keeps the joined title for array values", () => {
+    expect(getAlertCardSectionTitle(rowWithValue(["app", "db"]))).toBe(
+      "app, db"
+    );
+  });
+
+  it("keeps the plain title for primitive values", () => {
+    expect(getAlertCardSectionTitle(rowWithValue("prod"))).toBe("prod");
   });
 });

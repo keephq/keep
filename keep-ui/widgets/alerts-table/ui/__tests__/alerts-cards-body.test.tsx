@@ -1,7 +1,6 @@
 import React, { useState } from "react";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import {
-  ColumnDef,
   getCoreRowModel,
   getGroupedRowModel,
   RowSelectionState,
@@ -77,6 +76,8 @@ interface BodyHarnessProps {
   // Pass the harness-owned hook instance to the body, so the harness
   // buttons drive the same expansion state the body reads.
   driveExpansion?: boolean;
+  // Generated label columns of the table.
+  additionalCols?: string[];
 }
 
 function BodyHarness({
@@ -88,28 +89,15 @@ function BodyHarness({
   groupExpansionState,
   onRowClick = () => {},
   driveExpansion = false,
+  additionalCols = ["labels.env"],
 }: BodyHarnessProps) {
   const baseColumns = useAlertTableCols({
     presetName: "feed",
     isCheckboxDisplayed: true,
     isMenuDisplayed: true,
-    additionalColsToGenerate: ["labels.env"],
+    additionalColsToGenerate: additionalCols,
   });
-  // The severity column of useAlertTableCols is a display column without an
-  // accessor and without getGroupingValue, so table-core 8.21 puts every
-  // alert into one severity:undefined group. Inject the obvious grouping
-  // value so the tests exercise one section per severity. The column stays
-  // a display column: only getGroupingValue is added, no accessor, exactly
-  // what the real columns will carry.
-  const columns = baseColumns.map(
-    (column) =>
-      (column.id === "severity"
-        ? {
-            ...column,
-            getGroupingValue: (row: AlertDto) => row.severity,
-          }
-        : column) as ColumnDef<AlertDto>
-  );
+  const columns = baseColumns;
   const [rowSelection] = useState<RowSelectionState>({});
   const table = useReactTable({
     data: alerts,
@@ -476,6 +464,78 @@ describe("AlertsCardsBody", () => {
     fireEvent.click(card);
     expect(onRowClick).toHaveBeenCalledTimes(1);
     expect(onRowClick).toHaveBeenCalledWith(alert);
+  });
+
+  it("orders labels.severity sections by rank like severity sections", () => {
+    render(
+      <BodyHarness
+        grouping={["labels.severity"]}
+        additionalCols={["labels.severity"]}
+        alerts={[
+          makeAlert({
+            fingerprint: "fp-w",
+            name: "Whiskey",
+            labels: { severity: "warning" },
+          }),
+          makeAlert({
+            fingerprint: "fp-l",
+            name: "Lima",
+            labels: { severity: "low" },
+          }),
+        ]}
+      />
+    );
+    const titles = sectionHeaders().map((header) =>
+      header.textContent!.replace(/1 alert$/, "").toLowerCase()
+    );
+    expect(titles).toEqual(["warning", "low"]);
+  });
+
+  it("capitalizes labels.severity section titles", () => {
+    render(
+      <BodyHarness
+        grouping={["labels.severity"]}
+        additionalCols={["labels.severity"]}
+        alerts={[
+          makeAlert({
+            fingerprint: "fp-l",
+            name: "Lima",
+            labels: { severity: "low" },
+          }),
+        ]}
+      />
+    );
+    expect(within(sectionHeaders()[0]).getByText("Low")).toBeInTheDocument();
+  });
+
+  // A label that is not a severity column stays plain: alphabetical order,
+  // lowercase titles, no rank. low/warning separates alphabetical from rank.
+  it("keeps a labels.env section plain", () => {
+    render(
+      <BodyHarness
+        grouping={["labels.env"]}
+        alerts={[
+          makeAlert({
+            fingerprint: "fp-low",
+            name: "Lima",
+            labels: { env: "low" },
+          }),
+          makeAlert({
+            fingerprint: "fp-warning",
+            name: "Whiskey",
+            labels: { env: "warning" },
+          }),
+        ]}
+      />
+    );
+    const headers = sectionHeaders();
+    expect(headers.map((header) => header.textContent)).toEqual([
+      "low1 alert",
+      "warning1 alert",
+    ]);
+    for (const header of headers) {
+      expect(within(header).queryByTestId("alert-card-section-dot")).toBeNull();
+    }
   });
 
   it("marks the card of the last viewed alert", () => {

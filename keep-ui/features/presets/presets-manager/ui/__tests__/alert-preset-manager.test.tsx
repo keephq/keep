@@ -1,4 +1,4 @@
-import { render, screen, fireEvent } from "@testing-library/react";
+import { render, screen, fireEvent, within } from "@testing-library/react";
 import { AlertPresetManager } from "../alert-preset-manager";
 import { Table } from "@tanstack/react-table";
 import { AlertDto } from "@/entities/alerts/model";
@@ -135,4 +135,105 @@ describe("AlertPresetManager", () => {
   });
 
 
+});
+
+describe("AlertPresetManager Section by selector", () => {
+  const emptyTable = {} as Table<AlertDto>;
+  const sectionOnChange = jest.fn();
+
+  const sectionByProp = (value: string | null) => ({
+    value,
+    options: ["severity", "status"],
+    onChange: sectionOnChange,
+  });
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  it("renders no Section by selector without the prop", () => {
+    render(<AlertPresetManager presetName="test-preset" table={emptyTable} />);
+    expect(screen.queryByTestId("section-by")).toBeNull();
+  });
+
+  it("shows the current value in the trigger", () => {
+    render(
+      <AlertPresetManager
+        presetName="test-preset"
+        table={emptyTable}
+        sectionBy={sectionByProp("severity")}
+      />
+    );
+    const group = screen.getByRole("group", { name: "Section by" });
+    const trigger = within(group).getByRole("button");
+    expect(trigger).toBeInTheDocument();
+    expect(trigger).toHaveTextContent("severity");
+  });
+
+  it("shows None for a null value", () => {
+    render(
+      <AlertPresetManager
+        presetName="test-preset"
+        table={emptyTable}
+        sectionBy={sectionByProp(null)}
+      />
+    );
+    const trigger = within(
+      screen.getByRole("group", { name: "Section by" })
+    ).getByRole("button");
+    expect(trigger).toHaveTextContent("None");
+  });
+
+  it("lists None and the options in order", () => {
+    render(
+      <AlertPresetManager
+        presetName="test-preset"
+        table={emptyTable}
+        sectionBy={sectionByProp("severity")}
+      />
+    );
+    fireEvent.click(
+      within(screen.getByRole("group", { name: "Section by" })).getByRole(
+        "button"
+      )
+    );
+    const optionNames = screen
+      .getAllByRole("option")
+      .map((option) => option.textContent);
+    expect(optionNames).toEqual(["None", "severity", "status"]);
+  });
+
+  it("calls onChange with the chosen option", () => {
+    render(
+      <AlertPresetManager
+        presetName="test-preset"
+        table={emptyTable}
+        sectionBy={sectionByProp("severity")}
+      />
+    );
+    fireEvent.click(
+      within(screen.getByRole("group", { name: "Section by" })).getByRole(
+        "button"
+      )
+    );
+    fireEvent.click(screen.getByRole("option", { name: "status" }));
+    expect(sectionOnChange).toHaveBeenCalledWith("status");
+  });
+
+  it("calls onChange with null when None is chosen", () => {
+    render(
+      <AlertPresetManager
+        presetName="test-preset"
+        table={emptyTable}
+        sectionBy={sectionByProp("severity")}
+      />
+    );
+    fireEvent.click(
+      within(screen.getByRole("group", { name: "Section by" })).getByRole(
+        "button"
+      )
+    );
+    fireEvent.click(screen.getByRole("option", { name: "None" }));
+    expect(sectionOnChange).toHaveBeenCalledWith(null);
+  });
 });

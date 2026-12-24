@@ -465,6 +465,10 @@ export const useAlertTableCols = (
   return [
     columnHelper.display({
       id: "severity",
+      // Lets the Cards view section alerts by severity. The column stays a
+      // display column: an accessor would make it sortable in the table.
+      enableGrouping: true,
+      getGroupingValue: (row) => row.severity,
       maxSize: 2,
       header: () => <></>,
       cell: (context) => {

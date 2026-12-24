@@ -488,3 +488,162 @@ describe("AlertTableServerSide grouping model wiring", () => {
     expect(screen.getByTestId("alerts-container")).toHaveClass("p-0");
   });
 });
+
+describe("AlertTableServerSide Section by wiring", () => {
+  const twoAlertsWithLabels = [
+    makeAlert({
+      fingerprint: "fp-1",
+      name: "Alpha",
+      labels: { env: "prod", team: "payments" },
+    }),
+    makeAlert({ fingerprint: "fp-2", name: "Bravo", labels: { env: "dev" } }),
+  ];
+
+  beforeEach(() => {
+    window.localStorage.clear();
+    alertPresetManagerProps = null;
+    jest.clearAllMocks();
+  });
+
+  it("passes no sectionBy in the table view", () => {
+    render(<Harness alerts={twoAlertsWithLabels} />);
+    expect(alertPresetManagerProps).not.toBeNull();
+    expect(alertPresetManagerProps!.sectionBy).toBeUndefined();
+  });
+
+  it("offers built-in and label columns in the cards view", () => {
+    seedView("cards", null);
+    render(<Harness alerts={twoAlertsWithLabels} />);
+    expect(alertPresetManagerProps!.sectionBy).toMatchObject({
+      value: null,
+      options: ["severity", "status", "source", "labels.env", "labels.team"],
+    });
+  });
+
+  it("keeps a stored absent label at the end of the options", () => {
+    seedView("cards", "labels.gone");
+    render(<Harness alerts={twoAlertsWithLabels} />);
+    const sectionBy = alertPresetManagerProps!.sectionBy as {
+      value: string | null;
+      options: string[];
+    };
+    expect(sectionBy.value).toBe("labels.gone");
+    expect(sectionBy.options).toEqual([
+      "severity",
+      "status",
+      "source",
+      "labels.env",
+      "labels.team",
+      "labels.gone",
+    ]);
+  });
+
+  it("writes the chosen section column into the view config", async () => {
+    seedView("cards", null);
+    render(<Harness alerts={twoAlertsWithLabels} />);
+    const sectionBy = alertPresetManagerProps!.sectionBy as {
+      onChange: (value: string | null) => void;
+    };
+    await act(async () => {
+      sectionBy.onChange("status");
+    });
+    expect(readStoredView()).toMatchObject({
+      view: "cards",
+      sectionBy: "status",
+    });
+    const updated = alertPresetManagerProps!.sectionBy as {
+      value: string | null;
+    };
+    expect(updated.value).toBe("status");
+  });
+
+  it("sections by the real severity column with Critical first", () => {
+    seedView("cards", "severity");
+    render(
+      <Harness
+        alerts={[
+          alertWithSeverity("fp-c1", "Charlie", Severity.Critical),
+          alertWithSeverity("fp-l", "Lima", Severity.Low),
+          alertWithSeverity("fp-c2", "Delta", Severity.Critical),
+        ]}
+      />
+    );
+    const sections = screen.getAllByTestId("alert-card-section");
+    expect(sections).toHaveLength(2);
+    expect(sections[0].textContent).toContain("Critical");
+    expect(screen.getAllByTestId("alert-card")).toHaveLength(3);
+  });
+
+  it("sorts label options alphabetically regardless of alert key order", () => {
+    seedView("cards", null);
+    render(
+      <Harness
+        alerts={[
+          makeAlert({
+            fingerprint: "fp-1",
+            name: "Alpha",
+            labels: { staging: "s" },
+          }),
+          makeAlert({
+            fingerprint: "fp-2",
+            name: "Bravo",
+            labels: { dev: "d" },
+          }),
+        ]}
+      />
+    );
+    const sectionBy = alertPresetManagerProps!.sectionBy as {
+      options: string[];
+    };
+    const labelOptions = sectionBy.options.filter((option) =>
+      option.startsWith("labels.")
+    );
+    expect(labelOptions).toEqual(["labels.dev", "labels.staging"]);
+  });
+
+  it("offers label keys with a dot in the options", () => {
+    seedView("cards", null);
+    render(
+      <Harness
+        alerts={[
+          makeAlert({
+            fingerprint: "fp-1",
+            name: "Alpha",
+            labels: {
+              "app.kubernetes.io/name": "keep",
+              env: "prod",
+            },
+          }),
+        ]}
+      />
+    );
+    const sectionBy = alertPresetManagerProps!.sectionBy as {
+      options: string[];
+    };
+    expect(sectionBy.options).toEqual([
+      "severity",
+      "status",
+      "source",
+      "labels.app.kubernetes.io/name",
+      "labels.env",
+    ]);
+  });
+
+  it("keeps a stored built-in-looking column at the end of the options", () => {
+    seedView("cards", "name");
+    render(<Harness alerts={twoAlertsWithLabels} />);
+    const sectionBy = alertPresetManagerProps!.sectionBy as {
+      value: string | null;
+      options: string[];
+    };
+    expect(sectionBy.value).toBe("name");
+    expect(sectionBy.options).toEqual([
+      "severity",
+      "status",
+      "source",
+      "labels.env",
+      "labels.team",
+      "name",
+    ]);
+  });
+});

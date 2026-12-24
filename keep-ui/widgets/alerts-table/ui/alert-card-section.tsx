@@ -7,6 +7,7 @@ import { ChevronDownIcon } from "@heroicons/react/24/outline";
 import { AlertDto } from "@/entities/alerts/model";
 import {
   getMappedColor,
+  getMappedColorForValue,
   useSeverityMapping,
 } from "@/entities/alerts/model/useSeverityMapping";
 import { isInteractiveClickTarget } from "@/widgets/alerts-table/lib/row-click";
@@ -35,7 +36,14 @@ const SEVERITY_RANK: Record<string, number> = {
 const SEVERITY_RANK_COUNT = 5;
 
 // Values of these columns read better with a capital first letter.
-const CAPITALIZED_SECTION_COLUMNS = ["severity", "status", "source"];
+const CAPITALIZED_SECTION_COLUMNS = ["status", "source"];
+
+// Sections by the severity column or by the labels.severity label are
+// severity sections: ranked, capitalized and marked with a dot.
+const SEVERITY_SECTION_COLUMNS = ["severity", "labels.severity"];
+
+const isSeveritySectionColumn = (columnId: string | null | undefined) =>
+  SEVERITY_SECTION_COLUMNS.includes(columnId ?? "");
 
 export const NO_SECTION_VALUE_TITLE = "None";
 
@@ -56,8 +64,18 @@ export function getAlertCardSectionTitle(row: Row<AlertDto>): string {
   ) {
     return NO_SECTION_VALUE_TITLE;
   }
+  // The first alert of the bucket carries the raw value; a non-array object
+  // would render as "[object Object]", so name the bucket like the table
+  // aggregated cell does.
+  if (!Array.isArray(value) && typeof value === "object") {
+    return "Multiple Objects";
+  }
   const text = Array.isArray(value) ? value.join(", ") : String(value);
-  if (!CAPITALIZED_SECTION_COLUMNS.includes(row.groupingColumnId ?? "")) {
+  const column = row.groupingColumnId ?? "";
+  if (
+    !isSeveritySectionColumn(column) &&
+    !CAPITALIZED_SECTION_COLUMNS.includes(column)
+  ) {
     return text;
   }
   return text.charAt(0).toUpperCase() + text.slice(1);
@@ -66,7 +84,8 @@ export function getAlertCardSectionTitle(row: Row<AlertDto>): string {
 // The table groups come in first-occurrence order; sections are ordered so
 // that the most urgent severity is first and everything else is alphabetical.
 export function sortAlertCardSections(rows: Row<AlertDto>[]): Row<AlertDto>[] {
-  const bySeverity = rows.length > 0 && rows[0].groupingColumnId === "severity";
+  const bySeverity =
+    rows.length > 0 && isSeveritySectionColumn(rows[0].groupingColumnId);
   return [...rows].sort((a, b) => {
     if (bySeverity) {
       const rankA =
@@ -108,9 +127,14 @@ export function AlertCardSection({
   const sentinelRef = useRef<HTMLDivElement | null>(null);
   const coverHeight = useStickyCoverHeight(sentinelRef);
   const { severityMapping } = useSeverityMapping();
-  const isSeveritySection = row.groupingColumnId === "severity";
+  const isSeveritySection = isSeveritySectionColumn(row.groupingColumnId);
+  // The mapping paints the dot by the section's own value: a labels.severity
+  // section follows the label value, not the alert's own severity field (the
+  // two can differ).
   const mappedColor = isSeveritySection
-    ? getMappedColor(row.original, severityMapping)
+    ? row.groupingColumnId === "labels.severity"
+      ? getMappedColorForValue(row.getValue("labels.severity"), severityMapping)
+      : getMappedColor(row.original, severityMapping)
     : null;
 
   // Track the section so Collapse All / Expand All knows about it.
