@@ -23,6 +23,15 @@ import {
   NO_SECTION_VALUE_TITLE,
   AlertCardSection,
 } from "@/widgets/alerts-table/ui/alert-card-section";
+import { useStickyCoverHeight } from "@/widgets/alerts-table/lib/use-sticky-cover-height";
+
+// The sticky cover height comes from an IntersectionObserver, which jsdom
+// does not have; tests drive the cover through the mocked hook instead.
+jest.mock("@/widgets/alerts-table/lib/use-sticky-cover-height", () => ({
+  useStickyCoverHeight: jest.fn(),
+}));
+
+const mockCoverHeight = useStickyCoverHeight as jest.Mock;
 
 jest.mock("@/utils/hooks/useProviders", () => ({
   useProviders: jest.fn(() => ({ data: undefined })),
@@ -175,6 +184,7 @@ const colorMatches = (styleValue: string, hex: string) => {
 
 beforeEach(() => {
   window.localStorage.clear();
+  mockCoverHeight.mockReturnValue(0);
 });
 
 describe("AlertCardSection", () => {
@@ -252,6 +262,19 @@ describe("AlertCardSection", () => {
       "aria-expanded",
       "false"
     );
+  });
+
+  // The header sticks over the list inside the Card padded with p-3: the
+  // negative margin must span the full inner width or cards peek through
+  // the uncovered strips while scrolling.
+  it("spans the full inner width of the p-3 wrapper with -mx-3", () => {
+    setupHarness({
+      alerts: [makeAlert({ fingerprint: "fp-1", severity: Severity.Critical })],
+      grouping: ["severity"],
+    });
+    const header = screen.getByTestId("alert-card-section");
+    expect(header).toHaveClass("-mx-3");
+    expect(header).not.toHaveClass("-mx-2");
   });
 
   it("calls onToggle when the header is clicked", () => {
@@ -599,5 +622,51 @@ describe("sortAlertCardSections", () => {
 
   it("returns an empty array for an empty input", () => {
     expect(sortAlertCardSections([])).toEqual([]);
+  });
+});
+
+// The cover hides the cards that pass through the top padding of the scroll
+// container above a stuck header; the sentinel marks the spot the observer
+// watches. The height comes from the mocked hook.
+describe("AlertCardSection sticky cover", () => {
+  it("renders the sentinel before the header", () => {
+    setupHarness({
+      alerts: [makeAlert({ fingerprint: "fp-1", severity: Severity.Critical })],
+      grouping: ["severity"],
+    });
+    const header = screen.getByTestId("alert-card-section");
+    const sentinel = header.parentElement!.firstElementChild as HTMLElement;
+    expect(sentinel).toHaveClass("h-0");
+    expect(sentinel).toHaveAttribute("aria-hidden", "true");
+    expect(sentinel.nextElementSibling).toBe(header);
+    expect(screen.queryByTestId("alert-card-section-cover")).toBeNull();
+  });
+
+  it("paints the cover above the header while the hook height is positive", () => {
+    mockCoverHeight.mockReturnValue(18);
+    setupHarness({
+      alerts: [makeAlert({ fingerprint: "fp-1", severity: Severity.Critical })],
+      grouping: ["severity"],
+    });
+    const header = screen.getByTestId("alert-card-section");
+    const cover = screen.getByTestId("alert-card-section-cover");
+    expect(cover).toHaveClass(
+      "absolute",
+      "inset-x-0",
+      "bottom-full",
+      "bg-white"
+    );
+    expect(cover).toHaveAttribute("aria-hidden", "true");
+    expect(cover).toHaveStyle({ height: "18px" });
+    expect(cover.parentElement).toBe(header);
+  });
+
+  it("renders no cover at rest", () => {
+    mockCoverHeight.mockReturnValue(0);
+    setupHarness({
+      alerts: [makeAlert({ fingerprint: "fp-1", severity: Severity.Critical })],
+      grouping: ["severity"],
+    });
+    expect(screen.queryByTestId("alert-card-section-cover")).toBeNull();
   });
 });

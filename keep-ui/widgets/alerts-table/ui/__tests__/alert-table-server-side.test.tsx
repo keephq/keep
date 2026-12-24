@@ -1,0 +1,490 @@
+/**
+ * Integration-style tests for the view switch of AlertTableServerSide:
+ * the Table/Cards toggle next to the table settings, the per-preset storage
+ * of the view, and the Cards sections driven by the table grouping model.
+ */
+import React from "react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import { AlertDto } from "@/entities/alerts/model";
+import { Severity, Status } from "@/entities/alerts/model/types";
+import { useAlertTableCols } from "@/widgets/alerts-table/lib/alert-table-utils";
+import { AlertTableServerSide } from "@/widgets/alerts-table/ui/alert-table-server-side";
+
+// Records the options object of every useReactTable call of the component
+// under test, so the tests can pin the identity of state.grouping across
+// renders and reach the onGroupingChange setter the way the table does.
+const mockUseReactTableCalls: Array<Record<string, any>> = [];
+
+jest.mock("@tanstack/react-table", () => {
+  const actual = jest.requireActual("@tanstack/react-table");
+  return {
+    ...actual,
+    useReactTable: (options: Record<string, any>) => {
+      mockUseReactTableCalls.push(options);
+      return actual.useReactTable(options);
+    },
+  };
+});
+
+jest.mock("@/utils/hooks/useProviders", () => ({
+  useProviders: jest.fn(() => ({ data: undefined })),
+}));
+jest.mock("@/utils/hooks/useExpandedRows", () => ({
+  useExpandedRows: jest.fn(() => ({ isRowExpanded: () => false })),
+}));
+// The real DynamicImageProviderIcon needs useProviderImages -> useApiUrl,
+// which the global useConfig mock does not provide, so it breaks in jsdom.
+// Keep the rest of the barrel real.
+jest.mock("@/components/ui", () => ({
+  ...jest.requireActual("@/components/ui"),
+  DynamicImageProviderIcon: (props: any) => (
+    <img data-testid="provider-icon" alt={props.alt} title={props.title} />
+  ),
+}));
+jest.mock("@/features/alerts/alert-menu", () => ({
+  AlertMenu: () => (
+    <button type="button" data-testid="alert-menu-stub">
+      menu
+    </button>
+  ),
+}));
+
+// jest.setup.ts replaces the alerts barrel with only the useAlerts mock.
+// Provide the leaves the table and the cards need. Require the leaves
+// directly instead of the whole barrel: a circular init between the barrel
+// and useAlertTableTheme trips jsdom module loading (see the tab panel test).
+jest.mock("@/entities/alerts/model", () => ({
+  useAlerts: jest.fn(() => ({
+    useErrorAlerts: jest.fn(() => ({ data: [] })),
+  })),
+  AlertKnownKeys: jest.requireActual("@/entities/alerts/model/types")
+    .AlertKnownKeys,
+  severityMapping: jest.requireActual("@/entities/alerts/model/types")
+    .severityMapping,
+  reverseSeverityMapping: jest.requireActual("@/entities/alerts/model/types")
+    .reverseSeverityMapping,
+  useAlertRowStyle: jest.requireActual(
+    "@/entities/alerts/model/useAlertRowStyle"
+  ).useAlertRowStyle,
+  useAlertTableTheme: jest.fn(() => ({ theme: {}, setTheme: jest.fn() })),
+  useSeverityMapping: jest.requireActual(
+    "@/entities/alerts/model/useSeverityMapping"
+  ).useSeverityMapping,
+}));
+
+// The toolbar is heavy; stub it and capture the props to assert the wiring.
+let alertPresetManagerProps: Record<string, unknown> | null = null;
+
+jest.mock("@/features/presets/presets-manager", () => ({
+  AlertPresetManager: (props: Record<string, unknown>) => {
+    alertPresetManagerProps = props;
+    return null;
+  },
+  evalWithContext: jest.requireActual(
+    "@/features/presets/presets-manager/lib/eval-with-context"
+  ).evalWithContext,
+}));
+
+jest.mock("@/widgets/alerts-table/ui/alert-actions", () => ({
+  __esModule: true,
+  default: jest.fn(() => null),
+}));
+jest.mock("@/features/filter/facet-panel-server-side", () => ({
+  FacetsPanelServerSide: jest.fn(() => null),
+}));
+jest.mock("@/features/filter", () => ({
+  Pagination: jest.fn(() => null),
+}));
+jest.mock("@/features/alerts/severity-mapping", () => ({
+  SeverityMappingFacet: jest.fn(() => null),
+}));
+jest.mock("@/features/alerts/alert-detail-sidebar", () => ({
+  AlertSidebar: jest.fn(() => null),
+}));
+jest.mock("@/components/ui/DateRangePickerV2", () => ({
+  __esModule: true,
+  default: jest.fn(() => null),
+}));
+jest.mock("@/components/ui/useTimeframeState", () => ({
+  useTimeframeState: jest.fn(() => [
+    { type: "all-time", isPaused: false },
+    jest.fn(),
+  ]),
+}));
+jest.mock("@/widgets/alerts-table/ui/alert-table-headers", () => ({
+  __esModule: true,
+  default: jest.fn(() => null),
+}));
+jest.mock("@/widgets/alerts-table/ui/SettingsSelection", () => ({
+  __esModule: true,
+  default: jest.fn(() => (
+    <button type="button" data-testid="settings-button">
+      settings
+    </button>
+  )),
+}));
+jest.mock("@/entities/users/model/useUser", () => ({
+  useUser: jest.fn(() => undefined),
+}));
+jest.mock("@/entities/users/ui", () => ({
+  UserStatefulAvatar: jest.fn(() => null),
+}));
+
+// Column state: the component destructures every field, provide them all.
+const columnStateValues = {
+  columnVisibility: {},
+  columnOrder: [],
+  columnRenameMapping: {},
+  columnTimeFormats: {},
+  columnListFormats: {},
+  setColumnTimeFormats: jest.fn(),
+  setColumnListFormats: jest.fn(),
+  setColumnOrder: jest.fn(),
+  setColumnVisibility: jest.fn(),
+  setColumnRenameMapping: jest.fn(),
+  updateMultipleColumnConfigs: jest.fn(),
+  useBackend: false,
+  isLoading: false,
+};
+
+jest.mock("@/entities/presets/model", () => ({
+  usePresetColumnState: jest.fn(() => columnStateValues),
+}));
+
+// useAlertView, useLabelColors, useSeverityMapping and useGroupExpansion
+// stay real: the view and the colors come from jsdom localStorage, and the
+// tests seed the view through the same storage key.
+
+const PRESET_NAME = "feed";
+const VIEW_KEY = `keephq-alert-view-${PRESET_NAME}`;
+
+const makeAlert = (overrides: Partial<AlertDto> = {}): AlertDto => ({
+  id: "alert-1",
+  event_id: "event-1",
+  name: "Payment service down",
+  status: Status.Firing,
+  lastReceived: new Date("2026-01-01T10:00:00.000Z"),
+  environment: "production",
+  source: ["grafana"],
+  pushed: true,
+  fingerprint: "fp-1",
+  deleted: false,
+  dismissed: false,
+  ticket_url: "",
+  enriched_fields: [],
+  ...overrides,
+});
+
+const alertWithSeverity = (
+  fingerprint: string,
+  name: string,
+  severity: Severity
+): AlertDto =>
+  makeAlert({ fingerprint, name, severity, labels: { env: severity } });
+
+interface HarnessProps {
+  alerts: AlertDto[];
+}
+
+function Harness({ alerts }: HarnessProps) {
+  const columns = useAlertTableCols({
+    presetName: PRESET_NAME,
+    isCheckboxDisplayed: true,
+    isMenuDisplayed: true,
+  });
+  return (
+    <AlertTableServerSide
+      alerts={alerts}
+      alertsTotalCount={alerts.length}
+      columns={columns}
+      initialFacets={[]}
+      presetName={PRESET_NAME}
+      facetsCel={null}
+      facetsPanelRefreshToken={undefined}
+      isAsyncLoading={false}
+    />
+  );
+}
+
+// jsdom has no IntersectionObserver for Tremor; not needed for the stubs.
+
+const seedView = (view: "table" | "cards", sectionBy: string | null) => {
+  window.localStorage.setItem(
+    VIEW_KEY,
+    JSON.stringify({ version: 1, view, sectionBy })
+  );
+};
+
+// Tremor forwards data-testid="alerts-table" to the inner <table> as well;
+// the list wrapper is the div among the matches.
+const tableElement = () => document.querySelector("table");
+
+const listWrapper = () =>
+  Array.from(document.querySelectorAll('[data-testid="alerts-table"]')).find(
+    (element) => element.tagName === "DIV"
+  ) as HTMLElement;
+
+const clickSwitch = (testId: string) =>
+  act(async () => {
+    fireEvent.click(screen.getByTestId(testId));
+  });
+
+const readStoredView = () =>
+  JSON.parse(window.localStorage.getItem(VIEW_KEY) ?? "null");
+
+beforeEach(() => {
+  window.localStorage.clear();
+  alertPresetManagerProps = null;
+  mockUseReactTableCalls.length = 0;
+  jest.clearAllMocks();
+});
+
+describe("AlertTableServerSide view switch", () => {
+  it("renders the table by default with the Card scrollable and Table pressed", () => {
+    render(
+      <Harness
+        alerts={[
+          alertWithSeverity("fp-c", "Charlie", Severity.Critical),
+          alertWithSeverity("fp-l", "Lima", Severity.Low),
+        ]}
+      />
+    );
+
+    expect(tableElement()).not.toBeNull();
+    expect(screen.queryByTestId("alerts-cards")).toBeNull();
+    const card = screen.getByTestId("alerts-container");
+    expect(card).toHaveClass("overflow-x-auto");
+    expect(card).not.toHaveClass("overflow-x-clip");
+    expect(screen.getByTestId("alert-view-table")).toHaveAttribute(
+      "aria-pressed",
+      "true"
+    );
+    expect(screen.getByTestId("alert-view-cards")).toHaveAttribute(
+      "aria-pressed",
+      "false"
+    );
+  });
+
+  it("renders cards instead of the table when the stored view is cards", () => {
+    seedView("cards", null);
+    render(
+      <Harness
+        alerts={[
+          alertWithSeverity("fp-c", "Charlie", Severity.Critical),
+          alertWithSeverity("fp-l", "Lima", Severity.Low),
+        ]}
+      />
+    );
+
+    expect(screen.getByTestId("alerts-cards")).toBeInTheDocument();
+    expect(screen.getAllByTestId("alert-card")).toHaveLength(2);
+    expect(document.querySelector("table")).toBeNull();
+    const card = screen.getByTestId("alerts-container");
+    expect(card).toHaveClass("overflow-x-clip");
+    expect(card).not.toHaveClass("overflow-x-auto");
+    expect(screen.getByTestId("alert-view-cards")).toHaveAttribute(
+      "aria-pressed",
+      "true"
+    );
+    expect(screen.getByTestId("alert-view-table")).toHaveAttribute(
+      "aria-pressed",
+      "false"
+    );
+  });
+
+  it("persists the view through the switch buttons", async () => {
+    render(
+      <Harness
+        alerts={[alertWithSeverity("fp-c", "Charlie", Severity.Critical)]}
+      />
+    );
+    expect(tableElement()).not.toBeNull();
+
+    await clickSwitch("alert-view-cards");
+    expect(readStoredView()).toMatchObject({ view: "cards", sectionBy: null });
+    expect(screen.getByTestId("alerts-cards")).toBeInTheDocument();
+    expect(document.querySelector("table")).toBeNull();
+
+    await clickSwitch("alert-view-table");
+    expect(readStoredView()).toMatchObject({ view: "table", sectionBy: null });
+    expect(tableElement()).not.toBeNull();
+    expect(screen.queryByTestId("alerts-cards")).toBeNull();
+  });
+
+  it("sections cards by the stored status column and activates grouping", () => {
+    seedView("cards", "status");
+    render(
+      <Harness
+        alerts={[
+          makeAlert({ fingerprint: "fp-f", name: "Firing one" }),
+          makeAlert({
+            fingerprint: "fp-r",
+            name: "Resolved one",
+            status: Status.Resolved,
+          }),
+        ]}
+      />
+    );
+
+    const sections = screen.getAllByTestId("alert-card-section");
+    expect(sections).toHaveLength(2);
+    expect(screen.getAllByTestId("alert-card")).toHaveLength(2);
+    expect(alertPresetManagerProps).not.toBeNull();
+    expect(alertPresetManagerProps!.isGroupingActive).toBe(true);
+  });
+
+  it("does not section when the stored column is absent from the table", () => {
+    seedView("cards", "labels.nope");
+    render(
+      <Harness
+        alerts={[
+          alertWithSeverity("fp-c", "Charlie", Severity.Critical),
+          alertWithSeverity("fp-l", "Lima", Severity.Low),
+        ]}
+      />
+    );
+
+    expect(screen.getByTestId("alerts-cards")).toBeInTheDocument();
+    expect(screen.queryByTestId("alert-card-section")).toBeNull();
+    expect(screen.getAllByTestId("alert-card")).toHaveLength(2);
+    expect(alertPresetManagerProps!.isGroupingActive).toBe(false);
+  });
+
+  it("ignores sectionBy in the table view", () => {
+    seedView("table", "status");
+    render(
+      <Harness
+        alerts={[
+          makeAlert({ fingerprint: "fp-f", name: "Firing one" }),
+          makeAlert({
+            fingerprint: "fp-r",
+            name: "Resolved one",
+            status: Status.Resolved,
+          }),
+        ]}
+      />
+    );
+
+    expect(tableElement()).not.toBeNull();
+    expect(screen.queryByTestId("alerts-cards")).toBeNull();
+    expect(screen.queryByTestId("alert-card-section")).toBeNull();
+    expect(screen.queryByTestId("alert-card")).toBeNull();
+    expect(alertPresetManagerProps!.isGroupingActive).toBe(false);
+  });
+
+  it("keeps the grouping identity across a poll that replaces the alerts array", () => {
+    seedView("cards", "status");
+    const consoleError = jest
+      .spyOn(console, "error")
+      .mockImplementation(() => {});
+    const alerts = [
+      makeAlert({ fingerprint: "fp-f", name: "Firing one" }),
+      makeAlert({
+        fingerprint: "fp-r",
+        name: "Resolved one",
+        status: Status.Resolved,
+      }),
+    ];
+    const view = render(<Harness alerts={alerts} />);
+    expect(screen.getAllByTestId("alert-card-section")).toHaveLength(2);
+
+    // A poll returns the same alerts as fresh objects.
+    view.rerender(
+      <Harness
+        alerts={[
+          makeAlert({ fingerprint: "fp-f", name: "Firing one" }),
+          makeAlert({
+            fingerprint: "fp-r",
+            name: "Resolved one",
+            status: Status.Resolved,
+          }),
+        ]}
+      />
+    );
+
+    expect(screen.getAllByTestId("alert-card-section")).toHaveLength(2);
+    expect(consoleError).not.toHaveBeenCalled();
+    consoleError.mockRestore();
+  });
+
+  it("keeps the shared empty state in the cards view", () => {
+    seedView("cards", null);
+    render(<Harness alerts={[]} />);
+
+    expect(screen.getByText("No Alerts to Display")).toBeInTheDocument();
+    expect(screen.queryByTestId("alerts-cards")).toBeNull();
+    expect(screen.queryByTestId("alert-card")).toBeNull();
+  });
+});
+
+describe("AlertTableServerSide grouping model wiring", () => {
+  const firingAndResolved = () => [
+    makeAlert({ fingerprint: "fp-f", name: "Firing one" }),
+    makeAlert({
+      fingerprint: "fp-r",
+      name: "Resolved one",
+      status: Status.Resolved,
+    }),
+  ];
+
+  const latestOptions = () =>
+    mockUseReactTableCalls[mockUseReactTableCalls.length - 1];
+
+  it("passes one stable grouping reference across polls and section toggles", async () => {
+    seedView("cards", "status");
+    const view = render(<Harness alerts={firingAndResolved()} />);
+    expect(screen.getAllByTestId("alert-card-section")).toHaveLength(2);
+
+    // Toggling a section rerenders the whole component through the
+    // expansion state it owns.
+    fireEvent.click(screen.getAllByTestId("alert-card-section")[0]);
+    // A poll returns the same alerts as fresh objects.
+    view.rerender(<Harness alerts={firingAndResolved()} />);
+
+    const groupingRefs = mockUseReactTableCalls.map(
+      (options) => options.state.grouping
+    );
+    expect(groupingRefs.length).toBeGreaterThan(2);
+    expect(new Set(groupingRefs).size).toBe(1);
+    expect(groupingRefs[0]).toEqual(["status"]);
+  });
+
+  it("keeps one grouping reference in the table view across a poll", () => {
+    const view = render(<Harness alerts={firingAndResolved()} />);
+    view.rerender(<Harness alerts={firingAndResolved()} />);
+
+    const groupingRefs = mockUseReactTableCalls.map(
+      (options) => options.state.grouping
+    );
+    expect(groupingRefs.length).toBeGreaterThan(1);
+    expect(new Set(groupingRefs).size).toBe(1);
+    expect(groupingRefs[0]).toEqual([]);
+  });
+
+  it("feeds the table grouping through onGroupingChange and keeps it per view", async () => {
+    render(<Harness alerts={firingAndResolved()} />);
+
+    await act(async () => {
+      latestOptions().onGroupingChange(["status"]);
+    });
+    expect(latestOptions().state.grouping).toEqual(["status"]);
+    expect(alertPresetManagerProps!.isGroupingActive).toBe(true);
+
+    await clickSwitch("alert-view-cards");
+    expect(latestOptions().state.grouping).toEqual([]);
+    expect(alertPresetManagerProps!.isGroupingActive).toBe(false);
+
+    await clickSwitch("alert-view-table");
+    expect(latestOptions().state.grouping).toEqual(["status"]);
+    expect(alertPresetManagerProps!.isGroupingActive).toBe(true);
+  });
+
+  it("pads the list wrapper only in the cards view", async () => {
+    render(<Harness alerts={firingAndResolved()} />);
+    expect(listWrapper()).not.toHaveClass("p-3");
+
+    await clickSwitch("alert-view-cards");
+    expect(listWrapper()).toHaveClass("p-3");
+    expect(screen.getByTestId("alerts-container")).toHaveClass("p-0");
+  });
+});

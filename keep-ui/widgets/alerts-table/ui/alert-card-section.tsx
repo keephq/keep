@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { Row } from "@tanstack/react-table";
 import { clsx } from "clsx";
 import { ChevronDownIcon } from "@heroicons/react/24/outline";
@@ -10,6 +10,7 @@ import {
   useSeverityMapping,
 } from "@/entities/alerts/model/useSeverityMapping";
 import { isInteractiveClickTarget } from "@/widgets/alerts-table/lib/row-click";
+import { useStickyCoverHeight } from "@/widgets/alerts-table/lib/use-sticky-cover-height";
 import { AlertCard } from "@/widgets/alerts-table/ui/alert-card";
 
 // Dot colors mirror the card border colors from the keep palette.
@@ -104,6 +105,8 @@ export function AlertCardSection({
   onRowClick,
 }: AlertCardSectionProps) {
   const sectionKey = row.id;
+  const sentinelRef = useRef<HTMLDivElement | null>(null);
+  const coverHeight = useStickyCoverHeight(sentinelRef);
   const { severityMapping } = useSeverityMapping();
   const isSeveritySection = row.groupingColumnId === "severity";
   const mappedColor = isSeveritySection
@@ -135,6 +138,7 @@ export function AlertCardSection({
 
   return (
     <section>
+      <div ref={sentinelRef} aria-hidden="true" className="h-0" />
       <div
         role="button"
         tabIndex={0}
@@ -143,8 +147,17 @@ export function AlertCardSection({
         data-testid="alert-card-section"
         onClick={handleClick}
         onKeyDown={handleKeyDown}
-        className="-mx-2 sticky top-0 z-10 flex cursor-pointer select-none items-center gap-2 rounded-tremor-default bg-gray-50 px-2 py-1.5 hover:bg-gray-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-orange-500"
+        // -mx-3 spans the full inner width: the cards wrapper pads the list by p-3.
+        className="-mx-3 sticky top-0 z-10 flex cursor-pointer select-none items-center gap-2 rounded-tremor-default bg-gray-50 px-2 py-1.5 hover:bg-gray-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-orange-500"
       >
+        {coverHeight > 0 && (
+          <div
+            aria-hidden="true"
+            data-testid="alert-card-section-cover"
+            className="absolute inset-x-0 bottom-full bg-white"
+            style={{ height: coverHeight }}
+          />
+        )}
         <ChevronDownIcon
           className={clsx(
             "h-4 w-4 text-gray-500 transition-transform",

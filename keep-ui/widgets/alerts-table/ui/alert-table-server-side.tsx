@@ -1,6 +1,11 @@
 import { useEffect, useMemo, useRef, useState, useCallback } from "react";
 import { Table, Card, Button } from "@tremor/react";
+import clsx from "clsx";
 import { AlertsTableBody } from "@/widgets/alerts-table/ui/alerts-table-body";
+import { AlertsCardsBody } from "@/widgets/alerts-table/ui/alerts-cards-body";
+import { resolveTableGrouping } from "@/widgets/alerts-table/lib/alert-view-grouping";
+import { AlertViewSelection } from "./AlertViewSelection";
+import { useAlertView } from "@/entities/alerts/model/useAlertView";
 import {
   AlertDto,
   AlertsQuery,
@@ -139,7 +144,23 @@ export function AlertTableServerSide({
   const [clearFiltersToken, setClearFiltersToken] = useState<string | null>(
     null
   );
-  const [grouping, setGrouping] = useState<GroupingState>([]);
+  const [tableGrouping, setTableGrouping] = useState<GroupingState>([]);
+  const [alertView, setAlertView] = useAlertView(presetName);
+  const isCardsView = alertView.view === "cards";
+
+  // A stored section column may be gone: label columns exist only while some
+  // loaded alert carries the label.
+  const hasSectionColumn =
+    alertView.sectionBy !== null &&
+    columns.some((column) => column.id === alertView.sectionBy);
+
+  // The identity must stay stable between renders: a new array every render
+  // would rebuild the grouped rows each time.
+  const grouping = useMemo(
+    () => resolveTableGrouping(alertView, tableGrouping, hasSectionColumn),
+    [alertView, tableGrouping, hasSectionColumn]
+  );
+
   const [filterCel, setFilterCel] = useState<string | null>(null);
   const [mappingCel, setMappingCel] = useState<string>("");
   const [searchCel, setSearchCel] = useState<string | null>(null);
@@ -283,7 +304,7 @@ export function AlertTableServerSide({
     enableGlobalFilter: true,
     enableSorting: true,
     manualPagination: true,
-    onGroupingChange: setGrouping,
+    onGroupingChange: setTableGrouping,
     isMultiSortEvent: () => isShiftPressed,
   });
 
@@ -625,6 +646,18 @@ export function AlertTableServerSide({
         );
       }
     }
+    if (isCardsView) {
+      return (
+        <AlertsCardsBody
+          table={table}
+          showSkeleton={showSkeleton}
+          pageSize={paginationState.limit}
+          lastViewedAlert={lastViewedAlert}
+          onRowClick={handleRowClick}
+          groupExpansionState={groupExpansionState}
+        />
+      );
+    }
     return (
       <Table
         className="[&>table]:table-fixed [&>table]:w-full"
@@ -680,7 +713,17 @@ export function AlertTableServerSide({
               />
             )}
 
-            <SettingsSelection table={table} presetName={presetName} presetId={presetId} />
+            <div className="flex items-center gap-1">
+              <AlertViewSelection
+                view={alertView.view}
+                onChange={(view) => setAlertView({ ...alertView, view })}
+              />
+              <SettingsSelection
+                table={table}
+                presetName={presetName}
+                presetId={presetId}
+              />
+            </div>
           </div>
         </div>
       </div>
@@ -734,12 +777,22 @@ export function AlertTableServerSide({
 
           {/* Table section */}
           <div className="flex-1 flex flex-col min-w-0 gap-4">
-            <Card className="flex-1 flex flex-col p-0 overflow-x-auto">
+            {/* A scroll container here would break the sticky section headers of the cards view. */}
+            <Card
+              data-testid="alerts-container"
+              className={clsx(
+                "flex-1 flex flex-col p-0",
+                isCardsView ? "overflow-x-clip" : "overflow-x-auto"
+              )}
+            >
               <div className="flex-1 flex flex-col">
                 <div ref={a11yContainerRef} className="sr-only" />
 
                 {/* Make table wrapper scrollable */}
-                <div data-testid="alerts-table" className="flex-1">
+                <div
+                  data-testid="alerts-table"
+                  className={clsx("flex-1", isCardsView && "p-3")}
+                >
                   {renderTable()}
                 </div>
               </div>
