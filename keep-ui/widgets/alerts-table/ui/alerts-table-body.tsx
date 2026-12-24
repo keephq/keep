@@ -11,6 +11,7 @@ import {
 } from "@/widgets/alerts-table/lib/alert-table-utils";
 import { useExpandedRows } from "@/utils/hooks/useExpandedRows";
 import { useGroupExpansion } from "@/utils/hooks/useGroupExpansion";
+import { isInteractiveClickTarget } from "@/widgets/alerts-table/lib/row-click";
 import clsx from "clsx";
 import "react-loading-skeleton/dist/skeleton.css";
 
@@ -43,17 +44,9 @@ export function AlertsTableBody({
   const { isGroupExpanded, toggleGroup, initializeGroup } = groupExpansionState || localGroupExpansion;
 
   const handleRowClick = (e: React.MouseEvent, alert: AlertDto) => {
-    // Only prevent clicks on specific interactive elements
-    const target = e.target as HTMLElement;
-    const clickableElements = target.closest(
-      'button, .menu, input, a, [role="button"], .prevent-row-click, .tremor-Select-root, .tremor-MultiSelect-root'
-    );
-
-    // Check if the click is on a menu or if the element is marked as clickable
-    if (clickableElements || target.classList.contains("menu-open")) {
+    if (isInteractiveClickTarget(e.target)) {
       return;
     }
-
     onRowClick(alert);
   };
 
