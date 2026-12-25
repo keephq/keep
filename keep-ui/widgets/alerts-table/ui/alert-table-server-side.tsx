@@ -503,8 +503,15 @@ export function AlertTableServerSide({
   const handleModalClose = () => setModalOpen(false);
   const handleModalOpen = () => setModalOpen(true);
 
-  // Add group expansion state
-  const groupExpansionState = useGroupExpansion(true);
+  // Group expansion state, scoped to the view and the grouping axis: another
+  // Section by or a switch between Table and Cards starts from all sections
+  // expanded. Within one scope a collapsed section stays collapsed while it
+  // is unmounted (filter, page change). The Table view gets no scope, so its
+  // own grouping keeps the original accumulate-forever behavior.
+  const groupExpansionState = useGroupExpansion(
+    true,
+    isCardsView ? `cards:${grouping.join(",")}` : null
+  );
   const { toggleAll, areAllGroupsExpanded } = groupExpansionState;
 
   // Check if grouping is active

@@ -33,7 +33,7 @@ export function AlertsCardsBody({
 }: AlertsCardsBodyProps) {
   // Use the provided expansion state or create a local one
   const localGroupExpansion = useGroupExpansion(true);
-  const { isGroupExpanded, toggleGroup, initializeGroup } =
+  const { isGroupExpanded, toggleGroup, initializeGroup, removeGroup } =
     groupExpansionState || localGroupExpansion;
 
   if (showSkeleton) {
@@ -78,6 +78,7 @@ export function AlertsCardsBody({
           lastViewedAlert={lastViewedAlert}
           onToggle={() => toggleGroup(row.id)}
           onInitialized={initializeGroup}
+          onRemoved={removeGroup}
           onRowClick={onRowClick}
         />
       ))}

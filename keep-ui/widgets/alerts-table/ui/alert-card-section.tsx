@@ -110,6 +110,7 @@ interface AlertCardSectionProps {
   lastViewedAlert: string | null;
   onToggle: () => void;
   onInitialized: (sectionKey: string) => void;
+  onRemoved?: (sectionKey: string) => void;
   onRowClick: (alert: AlertDto) => void;
 }
 
@@ -121,6 +122,7 @@ export function AlertCardSection({
   lastViewedAlert,
   onToggle,
   onInitialized,
+  onRemoved,
   onRowClick,
 }: AlertCardSectionProps) {
   const sectionKey = row.id;
@@ -137,10 +139,14 @@ export function AlertCardSection({
       : getMappedColor(row.original, severityMapping)
     : null;
 
-  // Track the section so Collapse All / Expand All knows about it.
+  // Track the section so Collapse All / Expand All knows about it. The key is
+  // dropped on unmount so the button state follows only the sections that are
+  // currently visible; the collapsed entry itself stays, so a section that
+  // comes back (filter, page change) is still collapsed.
   useEffect(() => {
     onInitialized(sectionKey);
-  }, [sectionKey, onInitialized]);
+    return () => onRemoved?.(sectionKey);
+  }, [sectionKey, onInitialized, onRemoved]);
 
   const title = getAlertCardSectionTitle(row);
   const alertCount = row.subRows.length;

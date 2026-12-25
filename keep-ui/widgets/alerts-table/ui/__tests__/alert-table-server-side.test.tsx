@@ -813,3 +813,89 @@ describe("AlertTableServerSide create incidents from the last alerts", () => {
     expect(alertActionsProps!.isCreateIncidentWithAIOpen).toBe(true);
   });
 });
+
+describe("AlertTableServerSide section expansion state", () => {
+  beforeEach(() => {
+    window.localStorage.clear();
+    alertPresetManagerProps = null;
+    jest.clearAllMocks();
+  });
+
+  // Two Critical alerts and one Resolved Low alert: two severity sections,
+  // and two status sections after Section by changes.
+  const twoSeveritySections = [
+    alertWithSeverity("fp-c1", "Charlie", Severity.Critical),
+    alertWithSeverity("fp-c2", "Delta", Severity.Critical),
+    makeAlert({
+      fingerprint: "fp-l",
+      name: "Lima",
+      severity: Severity.Low,
+      status: Status.Resolved,
+    }),
+  ];
+
+  const criticalHeader = () =>
+    screen
+      .getAllByTestId("alert-card-section")
+      .find((header) => header.textContent?.includes("Critical"))!;
+
+  it("reads all expanded and collapses visible sections on the first Collapse All after Section by changes", async () => {
+    seedView("cards", "severity");
+    render(<Harness alerts={twoSeveritySections} />);
+    const header = criticalHeader();
+    fireEvent.click(header);
+    expect(header).toHaveAttribute("aria-expanded", "false");
+
+    // Section by switches to another axis: the new sections start expanded.
+    // The toolbar renders "Collapse All" when areAllGroupsExpanded() is true
+    // and "Expand All" otherwise, so the two assertions below pin the button.
+    const sectionBy = alertPresetManagerProps!.sectionBy as {
+      onChange: (value: string | null) => void;
+    };
+    await act(async () => {
+      sectionBy.onChange("status");
+    });
+
+    const headers = screen.getAllByTestId("alert-card-section");
+    expect(headers).toHaveLength(2);
+    for (const section of headers) {
+      expect(section).toHaveAttribute("aria-expanded", "true");
+    }
+    expect(
+      (alertPresetManagerProps!.areAllGroupsExpanded as () => boolean)()
+    ).toBe(true);
+
+    // The first click collapses the visible sections.
+    await act(async () => {
+      (alertPresetManagerProps!.onToggleAllGroups as () => void)();
+    });
+    for (const section of screen.getAllByTestId("alert-card-section")) {
+      expect(section).toHaveAttribute("aria-expanded", "false");
+    }
+    expect(screen.queryByTestId("alert-card")).toBeNull();
+  });
+
+  it("keeps a collapsed section collapsed when it unmounts and mounts again", async () => {
+    seedView("cards", "severity");
+    const alertsOnly = twoSeveritySections;
+    const lowOnly = [twoSeveritySections[2]];
+    const view = render(<Harness alerts={alertsOnly} />);
+    fireEvent.click(criticalHeader());
+    expect(criticalHeader()).toHaveAttribute("aria-expanded", "false");
+
+    // A filter or page change removes the Critical section from the page:
+    // the visible sections are all expanded again.
+    view.rerender(<Harness alerts={lowOnly} />);
+    expect(screen.getAllByTestId("alert-card-section")).toHaveLength(1);
+    expect(
+      (alertPresetManagerProps!.areAllGroupsExpanded as () => boolean)()
+    ).toBe(true);
+
+    // The section comes back and is still collapsed: its cards stay hidden
+    // while the untouched section shows its card.
+    view.rerender(<Harness alerts={alertsOnly} />);
+    expect(criticalHeader()).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByText("Delta")).toBeNull();
+    expect(screen.getByText("Lima")).toBeInTheDocument();
+  });
+});
