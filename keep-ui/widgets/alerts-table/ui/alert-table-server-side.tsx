@@ -38,6 +38,7 @@ import AlertActions from "@/widgets/alerts-table/ui/alert-actions";
 import {
   AlertPresetManager,
   evalWithContext,
+  type SectionByOption,
 } from "@/features/presets/presets-manager";
 import { severityMapping } from "@/entities/alerts/model";
 import { AlertSidebar } from "@/features/alerts/alert-detail-sidebar";
@@ -84,7 +85,13 @@ import { usePresetColumnState } from "@/entities/presets/model";
 import { isStaticPreset } from "@/entities/presets/model/constants";
 
 // Columns every alerts table has, offered first in the Section by select.
-const BUILT_IN_SECTION_COLUMNS = ["severity", "status", "source"];
+// The severity field and a severity label are two different axes, so the
+// field option says so in its label.
+const BUILT_IN_SECTION_OPTIONS: SectionByOption[] = [
+  { value: "severity", label: "Alert severity (field)" },
+  { value: "status", label: "Status" },
+  { value: "source", label: "Source" },
+];
 
 const AssigneeLabel = ({ email }: { email: string }) => {
   const user = useUser(email);
@@ -521,15 +528,22 @@ export function AlertTableServerSide({
     const labelKeys = Array.from(
       new Set(alerts.flatMap((alert) => Object.keys(alert.labels ?? {})))
     ).sort();
-    const options = [
-      ...BUILT_IN_SECTION_COLUMNS,
-      ...labelKeys.map((key) => `labels.${key}`),
+    const options: SectionByOption[] = [
+      ...BUILT_IN_SECTION_OPTIONS,
+      ...labelKeys.map((key) => ({
+        value: `labels.${key}`,
+        label: `Label: ${key}`,
+      })),
     ];
     // A stored column can be absent from the loaded alerts; keep it listed
-    // so the user can change it.
+    // so the user can change it. Nothing is known about such a column, so
+    // it shows its raw id.
     const { sectionBy } = alertView;
-    if (sectionBy !== null && !options.includes(sectionBy)) {
-      options.push(sectionBy);
+    if (
+      sectionBy !== null &&
+      !options.some((option) => option.value === sectionBy)
+    ) {
+      options.push({ value: sectionBy, label: sectionBy });
     }
     return options;
   }, [alerts, alertView]);

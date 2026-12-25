@@ -19,6 +19,13 @@ import { ChevronUpIcon, ChevronDownIcon } from "@heroicons/react/24/outline";
 // The listbox cannot hold an empty value; null in the hook means no sections.
 const NO_SECTIONS_VALUE = "none";
 
+// One entry of the Section by select: the value is the stored column id,
+// the label is what the user reads.
+export interface SectionByOption {
+  value: string;
+  label: string;
+}
+
 interface Props {
   presetName: string;
   // TODO: pass specific functions not the whole table?
@@ -31,7 +38,7 @@ interface Props {
   // Cards view only: the column the cards are sectioned by.
   sectionBy?: {
     value: string | null;
-    options: string[];
+    options: SectionByOption[];
     onChange: (sectionBy: string | null) => void;
   };
 }
@@ -188,6 +195,7 @@ export function AlertPresetManager({
             role="group"
             aria-label="Section by"
             data-testid="section-by"
+            title="The colored stripe of a card always shows the alert severity field"
           >
             <span className="text-sm text-tremor-content-subtle whitespace-nowrap">
               Section by
@@ -201,8 +209,8 @@ export function AlertPresetManager({
             >
               <SelectItem value={NO_SECTIONS_VALUE}>None</SelectItem>
               {sectionBy.options.map((option) => (
-                <SelectItem key={option} value={option}>
-                  {option}
+                <SelectItem key={option.value} value={option.value}>
+                  {option.label}
                 </SelectItem>
               ))}
             </Select>

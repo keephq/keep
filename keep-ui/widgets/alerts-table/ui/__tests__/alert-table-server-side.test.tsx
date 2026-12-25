@@ -516,7 +516,9 @@ describe("AlertTableServerSide Section by wiring", () => {
     makeAlert({
       fingerprint: "fp-1",
       name: "Alpha",
-      labels: { env: "prod", team: "payments" },
+      // The severity label key stays in the fixture: its option must read
+      // "Label: severity" next to the field option "Alert severity (field)".
+      labels: { env: "prod", team: "payments", severity: "critical" },
     }),
     makeAlert({ fingerprint: "fp-2", name: "Bravo", labels: { env: "dev" } }),
   ];
@@ -536,9 +538,19 @@ describe("AlertTableServerSide Section by wiring", () => {
   it("offers built-in and label columns in the cards view", () => {
     seedView("cards", null);
     render(<Harness alerts={twoAlertsWithLabels} />);
+    // Alpha carries a severity label: its option reads "Label: severity",
+    // right after the field option "Alert severity (field)", so the two
+    // severity axes stay distinguishable.
     expect(alertPresetManagerProps!.sectionBy).toMatchObject({
       value: null,
-      options: ["severity", "status", "source", "labels.env", "labels.team"],
+      options: [
+        { value: "severity", label: "Alert severity (field)" },
+        { value: "status", label: "Status" },
+        { value: "source", label: "Source" },
+        { value: "labels.env", label: "Label: env" },
+        { value: "labels.severity", label: "Label: severity" },
+        { value: "labels.team", label: "Label: team" },
+      ],
     });
   });
 
@@ -547,16 +559,19 @@ describe("AlertTableServerSide Section by wiring", () => {
     render(<Harness alerts={twoAlertsWithLabels} />);
     const sectionBy = alertPresetManagerProps!.sectionBy as {
       value: string | null;
-      options: string[];
+      options: { value: string; label: string }[];
     };
     expect(sectionBy.value).toBe("labels.gone");
+    // Nothing is known about a column missing from the data, so it keeps
+    // its raw id as the label.
     expect(sectionBy.options).toEqual([
-      "severity",
-      "status",
-      "source",
-      "labels.env",
-      "labels.team",
-      "labels.gone",
+      { value: "severity", label: "Alert severity (field)" },
+      { value: "status", label: "Status" },
+      { value: "source", label: "Source" },
+      { value: "labels.env", label: "Label: env" },
+      { value: "labels.severity", label: "Label: severity" },
+      { value: "labels.team", label: "Label: team" },
+      { value: "labels.gone", label: "labels.gone" },
     ]);
   });
 
@@ -615,12 +630,15 @@ describe("AlertTableServerSide Section by wiring", () => {
       />
     );
     const sectionBy = alertPresetManagerProps!.sectionBy as {
-      options: string[];
+      options: { value: string; label: string }[];
     };
     const labelOptions = sectionBy.options.filter((option) =>
-      option.startsWith("labels.")
+      option.value.startsWith("labels.")
     );
-    expect(labelOptions).toEqual(["labels.dev", "labels.staging"]);
+    expect(labelOptions).toEqual([
+      { value: "labels.dev", label: "Label: dev" },
+      { value: "labels.staging", label: "Label: staging" },
+    ]);
   });
 
   it("offers label keys with a dot in the options", () => {
@@ -640,14 +658,17 @@ describe("AlertTableServerSide Section by wiring", () => {
       />
     );
     const sectionBy = alertPresetManagerProps!.sectionBy as {
-      options: string[];
+      options: { value: string; label: string }[];
     };
     expect(sectionBy.options).toEqual([
-      "severity",
-      "status",
-      "source",
-      "labels.app.kubernetes.io/name",
-      "labels.env",
+      { value: "severity", label: "Alert severity (field)" },
+      { value: "status", label: "Status" },
+      { value: "source", label: "Source" },
+      {
+        value: "labels.app.kubernetes.io/name",
+        label: "Label: app.kubernetes.io/name",
+      },
+      { value: "labels.env", label: "Label: env" },
     ]);
   });
 
@@ -656,16 +677,17 @@ describe("AlertTableServerSide Section by wiring", () => {
     render(<Harness alerts={twoAlertsWithLabels} />);
     const sectionBy = alertPresetManagerProps!.sectionBy as {
       value: string | null;
-      options: string[];
+      options: { value: string; label: string }[];
     };
     expect(sectionBy.value).toBe("name");
     expect(sectionBy.options).toEqual([
-      "severity",
-      "status",
-      "source",
-      "labels.env",
-      "labels.team",
-      "name",
+      { value: "severity", label: "Alert severity (field)" },
+      { value: "status", label: "Status" },
+      { value: "source", label: "Source" },
+      { value: "labels.env", label: "Label: env" },
+      { value: "labels.severity", label: "Label: severity" },
+      { value: "labels.team", label: "Label: team" },
+      { value: "name", label: "name" },
     ]);
   });
 });

@@ -143,9 +143,20 @@ describe("AlertPresetManager Section by selector", () => {
 
   const sectionByProp = (value: string | null) => ({
     value,
-    options: ["severity", "status"],
+    options: [
+      { value: "severity", label: "Alert severity (field)" },
+      { value: "labels.severity", label: "Label: severity" },
+    ],
     onChange: sectionOnChange,
   });
+
+  const openSectionBy = () => {
+    fireEvent.click(
+      within(screen.getByRole("group", { name: "Section by" })).getByRole(
+        "button"
+      )
+    );
+  };
 
   beforeEach(() => {
     jest.clearAllMocks();
@@ -156,7 +167,7 @@ describe("AlertPresetManager Section by selector", () => {
     expect(screen.queryByTestId("section-by")).toBeNull();
   });
 
-  it("shows the current value in the trigger", () => {
+  it("shows the label of the current value in the trigger", () => {
     render(
       <AlertPresetManager
         presetName="test-preset"
@@ -167,7 +178,22 @@ describe("AlertPresetManager Section by selector", () => {
     const group = screen.getByRole("group", { name: "Section by" });
     const trigger = within(group).getByRole("button");
     expect(trigger).toBeInTheDocument();
-    expect(trigger).toHaveTextContent("severity");
+    expect(trigger).toHaveTextContent("Alert severity (field)");
+  });
+
+  it("shows the label of a stored label value in the trigger", () => {
+    render(
+      <AlertPresetManager
+        presetName="test-preset"
+        table={emptyTable}
+        sectionBy={sectionByProp("labels.severity")}
+      />
+    );
+    expect(
+      within(screen.getByRole("group", { name: "Section by" })).getByRole(
+        "button"
+      )
+    ).toHaveTextContent("Label: severity");
   });
 
   it("shows None for a null value", () => {
@@ -184,7 +210,7 @@ describe("AlertPresetManager Section by selector", () => {
     expect(trigger).toHaveTextContent("None");
   });
 
-  it("lists None and the options in order", () => {
+  it("lists None and the option labels in order", () => {
     render(
       <AlertPresetManager
         presetName="test-preset"
@@ -192,18 +218,18 @@ describe("AlertPresetManager Section by selector", () => {
         sectionBy={sectionByProp("severity")}
       />
     );
-    fireEvent.click(
-      within(screen.getByRole("group", { name: "Section by" })).getByRole(
-        "button"
-      )
-    );
+    openSectionBy();
     const optionNames = screen
       .getAllByRole("option")
       .map((option) => option.textContent);
-    expect(optionNames).toEqual(["None", "severity", "status"]);
+    expect(optionNames).toEqual([
+      "None",
+      "Alert severity (field)",
+      "Label: severity",
+    ]);
   });
 
-  it("calls onChange with the chosen option", () => {
+  it("titles the group with the stripe explanation", () => {
     render(
       <AlertPresetManager
         presetName="test-preset"
@@ -211,13 +237,23 @@ describe("AlertPresetManager Section by selector", () => {
         sectionBy={sectionByProp("severity")}
       />
     );
-    fireEvent.click(
-      within(screen.getByRole("group", { name: "Section by" })).getByRole(
-        "button"
-      )
+    expect(screen.getByTestId("section-by")).toHaveAttribute(
+      "title",
+      "The colored stripe of a card always shows the alert severity field"
     );
-    fireEvent.click(screen.getByRole("option", { name: "status" }));
-    expect(sectionOnChange).toHaveBeenCalledWith("status");
+  });
+
+  it("calls onChange with the raw value of the chosen label", () => {
+    render(
+      <AlertPresetManager
+        presetName="test-preset"
+        table={emptyTable}
+        sectionBy={sectionByProp("severity")}
+      />
+    );
+    openSectionBy();
+    fireEvent.click(screen.getByRole("option", { name: "Label: severity" }));
+    expect(sectionOnChange).toHaveBeenCalledWith("labels.severity");
   });
 
   it("calls onChange with null when None is chosen", () => {
@@ -228,11 +264,7 @@ describe("AlertPresetManager Section by selector", () => {
         sectionBy={sectionByProp("severity")}
       />
     );
-    fireEvent.click(
-      within(screen.getByRole("group", { name: "Section by" })).getByRole(
-        "button"
-      )
-    );
+    openSectionBy();
     fireEvent.click(screen.getByRole("option", { name: "None" }));
     expect(sectionOnChange).toHaveBeenCalledWith(null);
   });
