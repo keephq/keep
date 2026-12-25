@@ -1,4 +1,5 @@
 import {
+  getContrastRatio,
   getContrastText,
   hashHue,
   hexToHsl,
@@ -100,8 +101,25 @@ describe("color-utils", () => {
     });
   });
 
+  describe("getContrastRatio", () => {
+    it("returns 21 for black on white", () => {
+      expect(getContrastRatio("#000000", "#ffffff")).toBeCloseTo(21);
+    });
+
+    it("returns 1 for identical colors", () => {
+      expect(getContrastRatio("#1f2937", "#1f2937")).toBe(1);
+    });
+
+    it("is symmetric in its arguments", () => {
+      expect(getContrastRatio("#ffffff", "#dc2626")).toBeCloseTo(
+        getContrastRatio("#dc2626", "#ffffff")
+      );
+    });
+  });
+
   describe("getContrastText", () => {
     it("returns dark text for a white background", () => {
+      // White on white is 1:1, gray-800 on white is about 14.7:1.
       expect(getContrastText("#ffffff")).toBe("#1f2937");
     });
 
@@ -109,14 +127,49 @@ describe("color-utils", () => {
       expect(getContrastText("#000000")).toBe("#ffffff");
     });
 
-    it("returns white text for a red background", () => {
-      // (299 * 255) / 1000 = 76, below the 130 threshold
-      expect(getContrastText("#ff0000")).toBe("#ffffff");
+    it("returns black text for a red background", () => {
+      // White reaches only about 4.0:1 on pure red, black about 5.3:1.
+      expect(getContrastText("#ff0000")).toBe("#000000");
     });
 
     it("returns dark text for a light green background", () => {
-      // (587 * 255) / 1000 = 149, above the 130 threshold
       expect(getContrastText("#00ff00")).toBe("#1f2937");
+    });
+
+    it.each([
+      ["#dc2626", "#ffffff"],
+      ["#2563eb", "#ffffff"],
+      ["#ca8a04", "#1f2937"],
+      ["#ea580c", "#000000"],
+    ])(
+      "reaches AA contrast for the severity color %s",
+      (background, expected) => {
+        // The colors of the recommended severity rule set. On #ea580c the
+        // gray-800 text reaches only about 4.12:1, so black is used.
+        expect(getContrastText(background)).toBe(expected);
+      }
+    );
+
+    it("always picks a text color with at least 4.5:1 over a hue grid", () => {
+      const channels: number[] = [];
+      for (let value = 0; value <= 255; value += 17) {
+        channels.push(value);
+      }
+      for (const r of channels) {
+        for (const g of channels) {
+          for (const b of channels) {
+            const background =
+              "#" +
+              [r, g, b]
+                .map((channel) => channel.toString(16).padStart(2, "0"))
+                .join("");
+            const text = getContrastText(background);
+            expect(getContrastRatio(text, background)).toBeGreaterThanOrEqual(
+              4.5
+            );
+          }
+        }
+      }
     });
   });
 

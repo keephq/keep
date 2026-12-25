@@ -393,7 +393,8 @@ describe("useAlertTableCols label columns", () => {
     expect(badge.textContent).toBe("critical");
     expect(badge).toHaveStyle({
       backgroundColor: "#e5484d",
-      color: "#ffffff",
+      // white reaches only about 3.9:1 on #e5484d, black about 5.4:1
+      color: "#000000",
     });
   });
 

@@ -8,7 +8,12 @@ import {
   resolveLabelColor,
   useLabelColors,
 } from "@/entities/alerts/model/useLabelColors";
-import { getContrastText, hashHue, hslToRgb } from "@/shared/lib/color-utils";
+import {
+  getContrastRatio,
+  getContrastText,
+  hashHue,
+  hslToRgb,
+} from "@/shared/lib/color-utils";
 
 const storedKey = `keephq-${LABEL_COLORS_STORAGE_KEY}`;
 
@@ -138,7 +143,8 @@ describe("resolveLabelColor", () => {
     });
     expect(resolveLabelColor(config, "severity", "critical")).toEqual({
       background: "#ff0000",
-      text: "#ffffff",
+      // White reaches only about 4.0:1 on pure red, black about 5.3:1.
+      text: "#000000",
       border: null,
     });
   });
@@ -234,6 +240,37 @@ describe("resolveLabelColor", () => {
       text: getContrastText(rgbHex),
       border: null,
     });
+  });
+
+  it("reaches AA contrast for every hue of the generated mode", () => {
+    const config = makeConfig({
+      rules: [makeRule({ label: "cluster", mode: "unique" })],
+    });
+    // One value per hue: the generated mode hashes the value into a hue,
+    // so sweeping all hues sweeps the whole color space it uses.
+    const valueByHue = new Map<number, string>();
+    for (let i = 0; i < 10000 && valueByHue.size < 360; i++) {
+      const value = `value-${i}`;
+      const hue = hashHue(`cluster=${value}`);
+      if (!valueByHue.has(hue)) {
+        valueByHue.set(hue, value);
+      }
+    }
+    expect(valueByHue.size).toBe(360);
+    for (const [hue, value] of valueByHue) {
+      const color = resolveLabelColor(config, "cluster", value);
+      expect(color?.background).toBe(`hsl(${hue}, 58%, 54%)`);
+      // The text color is picked against the 8-bit rgb form of the HSL
+      // background, so that is what the contrast is measured against.
+      const { r, g, b } = hslToRgb(hue, 58, 54);
+      const rgbHex =
+        `#${r.toString(16).padStart(2, "0")}` +
+        `${g.toString(16).padStart(2, "0")}` +
+        `${b.toString(16).padStart(2, "0")}`;
+      expect(
+        getContrastRatio(color?.text ?? "", rgbHex)
+      ).toBeGreaterThanOrEqual(4.5);
+    }
   });
 
   it("produces the exact soft strings for a known hue", () => {

@@ -107,14 +107,49 @@ export function hslToRgb(
 }
 
 /**
- * Picks the readable text color for a background using the perceived
- * brightness formula (299*R + 587*G + 114*B) / 1000. Bright backgrounds
- * get the keep gray-800, the rest get white.
+ * WCAG relative luminance of a normalized "#rrggbb" color: each sRGB
+ * channel is linearized with 0.03928 per WCAG 2.0, identical to the 2.1
+ * constant 0.04045 for 8-bit channels, then combined with the perceived
+ * weights.
  */
-export function getContrastText(hex: string): "#ffffff" | "#1f2937" {
-  const r = parseInt(hex.slice(1, 3), 16);
-  const g = parseInt(hex.slice(3, 5), 16);
-  const b = parseInt(hex.slice(5, 7), 16);
-  const brightness = (299 * r + 587 * g + 114 * b) / 1000;
-  return brightness > 130 ? "#1f2937" : "#ffffff";
+function relativeLuminance(hex: string): number {
+  const linearize = (channel: number): number => {
+    const c = channel / 255;
+    return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  };
+  const r = linearize(parseInt(hex.slice(1, 3), 16));
+  const g = linearize(parseInt(hex.slice(3, 5), 16));
+  const b = linearize(parseInt(hex.slice(5, 7), 16));
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+/**
+ * WCAG 2.x contrast ratio (1 to 21) between two normalized "#rrggbb"
+ * colors, independent of which one is lighter.
+ */
+export function getContrastRatio(
+  foreground: string,
+  background: string
+): number {
+  const l1 = relativeLuminance(foreground);
+  const l2 = relativeLuminance(background);
+  return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+}
+
+/**
+ * Picks the readable text color for a background: the first candidate
+ * reaching a 4.5:1 WCAG contrast ratio (AA for normal text). White
+ * qualifies up to a background luminance of 0.183 and black from 0.175,
+ * so one of the candidates always qualifies.
+ */
+export function getContrastText(
+  hex: string
+): "#ffffff" | "#1f2937" | "#000000" {
+  const candidates = ["#ffffff", "#1f2937", "#000000"] as const;
+  for (const candidate of candidates) {
+    if (getContrastRatio(candidate, hex) >= 4.5) {
+      return candidate;
+    }
+  }
+  return "#000000";
 }

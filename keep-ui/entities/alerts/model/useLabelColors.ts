@@ -144,8 +144,8 @@ function buildColor(style: "solid" | "soft", source: ColorSource): LabelColor {
     };
   }
 
-  // The generated solid background has no hex form, so compare the
-  // brightness of its rgb equivalent to pick the text color.
+  // The generated solid background has no hex form, so pick the text
+  // color by WCAG contrast against its rgb hex equivalent.
   const h = source.hue;
   const { r, g, b } = hslToRgb(h, 58, 54);
   const rgbHex = `#${toHexDigit(r)}${toHexDigit(g)}${toHexDigit(b)}`;
