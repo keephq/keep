@@ -853,12 +853,13 @@ export function AlertTableServerSide({
         setChangeStatusAlert={setChangeStatusAlert}
         setIsIncidentSelectorOpen={() => {
           if (selectedAlert) {
-            table
-              .getRowModel()
-              .rows.find(
-                (row) => row.original.fingerprint === selectedAlert.fingerprint
-              )
-              ?.toggleSelected();
+            // The incident modal correlates exactly the selected rows, so the
+            // selection must be only the alert opened in the sidebar. Row ids
+            // are fingerprints (getRowId), and setRowSelection resolves them
+            // in the core row model: with sections active the top-level rows
+            // are groups, so searching getRowModel().rows would miss non-first
+            // alerts of a section or select the whole group.
+            table.setRowSelection({ [selectedAlert.fingerprint]: true });
             setIsIncidentSelectorOpen(true);
           }
         }}

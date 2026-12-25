@@ -4,11 +4,12 @@
  * of the view, and the Cards sections driven by the table grouping model.
  */
 import React from "react";
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { AlertDto } from "@/entities/alerts/model";
 import { Severity, Status } from "@/entities/alerts/model/types";
 import { useAlertTableCols } from "@/widgets/alerts-table/lib/alert-table-utils";
 import { AlertTableServerSide } from "@/widgets/alerts-table/ui/alert-table-server-side";
+import { AlertSidebar } from "@/features/alerts/alert-detail-sidebar";
 
 // Records the options object of every useReactTable call of the component
 // under test, so the tests can pin the identity of state.grouping across
@@ -74,6 +75,9 @@ jest.mock("@/entities/alerts/model", () => ({
 
 // The toolbar is heavy; stub it and capture the props to assert the wiring.
 let alertPresetManagerProps: Record<string, unknown> | null = null;
+// AlertActions renders only while rows are selected; its props expose the
+// table selection and the open flags of the incident modals.
+let alertActionsProps: Record<string, unknown> | null = null;
 
 jest.mock("@/features/presets/presets-manager", () => ({
   AlertPresetManager: (props: Record<string, unknown>) => {
@@ -87,7 +91,10 @@ jest.mock("@/features/presets/presets-manager", () => ({
 
 jest.mock("@/widgets/alerts-table/ui/alert-actions", () => ({
   __esModule: true,
-  default: jest.fn(() => null),
+  default: (props: Record<string, unknown>) => {
+    alertActionsProps = props;
+    return null;
+  },
 }));
 jest.mock("@/features/filter/facet-panel-server-side", () => ({
   FacetsPanelServerSide: jest.fn(() => null),
@@ -100,6 +107,19 @@ jest.mock("@/features/alerts/severity-mapping", () => ({
 }));
 jest.mock("@/features/alerts/alert-detail-sidebar", () => ({
   AlertSidebar: jest.fn(() => null),
+}));
+
+// jest.setup.ts pins useSearchParams to an empty query string; the tests for
+// ?createIncidentsFromLastAlerts need a controllable query string.
+let mockSearchParams = new URLSearchParams();
+jest.mock("next/navigation", () => ({
+  useRouter: () => ({
+    push: jest.fn(),
+    replace: jest.fn(),
+    back: jest.fn(),
+  }),
+  usePathname: () => "/alerts/feed",
+  useSearchParams: () => mockSearchParams,
 }));
 jest.mock("@/components/ui/DateRangePickerV2", () => ({
   __esModule: true,
@@ -235,6 +255,8 @@ const readStoredView = () =>
 beforeEach(() => {
   window.localStorage.clear();
   alertPresetManagerProps = null;
+  alertActionsProps = null;
+  mockSearchParams = new URLSearchParams();
   mockUseReactTableCalls.length = 0;
   jest.clearAllMocks();
 });
@@ -645,5 +667,93 @@ describe("AlertTableServerSide Section by wiring", () => {
       "labels.team",
       "name",
     ]);
+  });
+});
+
+describe("AlertTableServerSide incident correlate from the sidebar", () => {
+  beforeEach(() => {
+    window.localStorage.clear();
+    alertActionsProps = null;
+    jest.clearAllMocks();
+  });
+
+  // Two alerts share the Critical section, so one card is the first and the
+  // other is the second alert of its section.
+  const criticalPairAndLow = [
+    alertWithSeverity("fp-c1", "Charlie", Severity.Critical),
+    alertWithSeverity("fp-l", "Lima", Severity.Low),
+    alertWithSeverity("fp-c2", "Delta", Severity.Critical),
+  ];
+
+  // Opens the sidebar the way a card click does, then triggers the correlate
+  // action the sidebar hands back to the table.
+  const openSidebarAndCorrelate = async (name: string) => {
+    const card = screen
+      .getByText(name)
+      .closest('[data-testid="alert-card"]') as HTMLElement;
+    await act(async () => {
+      fireEvent.click(card);
+    });
+    const sidebarProps = (AlertSidebar as jest.Mock).mock.calls.at(-1)![0] as {
+      setIsIncidentSelectorOpen: () => void;
+    };
+    await act(async () => {
+      sidebarProps.setIsIncidentSelectorOpen();
+    });
+  };
+
+  it("selects only the opened alert when it is not the first of its section", async () => {
+    seedView("cards", "severity");
+    render(<Harness alerts={criticalPairAndLow} />);
+    expect(screen.getAllByTestId("alert-card-section")).toHaveLength(2);
+
+    await openSidebarAndCorrelate("Delta");
+
+    expect(alertActionsProps!.selectedAlertsFingerprints).toEqual(["fp-c2"]);
+    expect(alertActionsProps!.isIncidentSelectorOpen).toBe(true);
+  });
+
+  it("selects only the opened alert when it is the first of its section", async () => {
+    seedView("cards", "severity");
+    render(<Harness alerts={criticalPairAndLow} />);
+
+    await openSidebarAndCorrelate("Charlie");
+
+    expect(alertActionsProps!.selectedAlertsFingerprints).toEqual(["fp-c1"]);
+    expect(alertActionsProps!.isIncidentSelectorOpen).toBe(true);
+  });
+
+  it("selects only the opened alert without grouping", async () => {
+    seedView("cards", null);
+    render(<Harness alerts={criticalPairAndLow} />);
+    expect(screen.queryByTestId("alert-card-section")).toBeNull();
+
+    await openSidebarAndCorrelate("Lima");
+
+    expect(alertActionsProps!.selectedAlertsFingerprints).toEqual(["fp-l"]);
+    expect(alertActionsProps!.isIncidentSelectorOpen).toBe(true);
+  });
+
+  it("replaces a pre-existing selection with only the opened alert", async () => {
+    seedView("cards", "severity");
+    render(<Harness alerts={criticalPairAndLow} />);
+    expect(screen.getAllByTestId("alert-card-section")).toHaveLength(2);
+
+    // The user had selected another alert through its card checkbox before
+    // opening the sidebar.
+    const otherCard = screen
+      .getByText("Lima")
+      .closest('[data-testid="alert-card"]') as HTMLElement;
+    await act(async () => {
+      fireEvent.click(within(otherCard).getByRole("checkbox"));
+    });
+    expect(alertActionsProps!.selectedAlertsFingerprints).toEqual(["fp-l"]);
+
+    await openSidebarAndCorrelate("Delta");
+
+    // The correlate must not keep the old selection and must not toggle a
+    // group row: exactly the opened alert is selected.
+    expect(alertActionsProps!.selectedAlertsFingerprints).toEqual(["fp-c2"]);
+    expect(alertActionsProps!.isIncidentSelectorOpen).toBe(true);
   });
 });
