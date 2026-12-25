@@ -58,9 +58,9 @@ export const middleware = auth(async (request) => {
     console.log(
       `Redirecting ${pathname} to signin page because user is not authenticated`
     );
-    return NextResponse.redirect(
-      new URL(`/signin?callbackUrl=${redirectTo}`, request.url)
-    );
+    const signInUrl = new URL("/signin", request.url);
+    signInUrl.searchParams.set("callbackUrl", redirectTo);
+    return NextResponse.redirect(signInUrl);
   }
 
   // If authenticated and on signin page, redirect to incidents

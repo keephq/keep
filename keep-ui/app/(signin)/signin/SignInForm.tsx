@@ -63,38 +63,42 @@ export default function SignInForm({
     console.log("Search params:", searchParams);
     if (providers) {
       console.log("Providers:", providers);
+      const callbackUrl =
+        typeof searchParams.callbackUrl === "string"
+          ? searchParams.callbackUrl
+          : "/";
       if (providers.auth0) {
         console.log("Signing in with auth0 provider");
         if (params?.amt) {
           signIn(
             "auth0",
-            { callbackUrl: "/" },
+            { callbackUrl },
             { acr_values: `amt:${params.amt}` }
           );
         } else {
-          signIn("auth0", { callbackUrl: "/" });
+          signIn("auth0", { callbackUrl });
         }
       } else if (providers.keycloak) {
         console.log("Signing in with keycloak provider");
-        signIn("keycloak", { callbackUrl: "/" });
+        signIn("keycloak", { callbackUrl });
       } else if (providers.okta) {
         console.log("Signing in with Okta provider");
-        signIn("okta", { callbackUrl: "/" });
+        signIn("okta", { callbackUrl });
       } else if (providers["microsoft-entra-id"]) {
         console.log("Signing in with Azure AD provider");
-        signIn("microsoft-entra-id", { callbackUrl: "/" });
+        signIn("microsoft-entra-id", { callbackUrl });
       } else if (providers.onelogin) {
         console.log("Signing in with OneLogin provider");
-        signIn("onelogin", { callbackUrl: "/" });
+        signIn("onelogin", { callbackUrl });
       } else if (providers.oidc) {
         console.log("Signing in with generic OIDC provider");
-        signIn("oidc", { callbackUrl: "/" });
+        signIn("oidc", { callbackUrl });
       } else if (
         providers.credentials &&
         providers.credentials.name === "OAuth2Proxy"
       ) {
         console.log("Signing in with OAuth2Proxy provider");
-        signIn("credentials", { callbackUrl: "/" });
+        signIn("credentials", { callbackUrl });
       } else if (
         providers.credentials &&
         providers.credentials.name == "NoAuth"
