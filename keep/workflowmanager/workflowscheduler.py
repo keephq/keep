@@ -657,16 +657,23 @@ class WorkflowScheduler:
                 "Starting workflow scheduler iteration",
                 extra={"current_number_of_workflows": len(self.futures)},
             )
+            # A failed phase must not skip unrelated work in this iteration.
             try:
                 self._handle_interval_workflows()
-                self._handle_event_workflows()
-                if runs % RUN_TIMEOUT_CHECKS_EVERY == 0:
-                    self._timeout_workflows()
             except Exception:
-                # This is the "mainloop" of the scheduler, we don't want to crash it
-                # But any exception here should be investigated
-                self.logger.error("Error getting workflows that should run")
-                pass
+                self.logger.exception("Failed to schedule interval workflows")
+
+            try:
+                self._handle_event_workflows()
+            except Exception:
+                self.logger.exception("Failed to schedule event workflows")
+
+            if runs % RUN_TIMEOUT_CHECKS_EVERY == 0:
+                try:
+                    self._timeout_workflows()
+                except Exception:
+                    self.logger.exception("Failed to check workflow timeouts")
+
             self.logger.debug("Sleeping until next iteration")
             time.sleep(1)
         self.logger.info("Workflows scheduler stopped")
