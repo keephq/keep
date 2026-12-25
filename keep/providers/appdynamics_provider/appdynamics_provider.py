@@ -259,7 +259,7 @@ class AppdynamicsProvider(BaseProvider):
         temp = tempfile.NamedTemporaryFile(mode="w+t", delete=True)
 
         template = json.load(open(rf"{Path(__file__).parent}/httpactiontemplate.json"))
-        template[0]["host"] = keep_api_host.lstrip("http://").lstrip("https://")
+        template[0]["host"] = keep_api_host.removeprefix("http://").removeprefix("https://")
         template[0]["path"], template[0]["query"] = keep_api_path.split("?")
         template[0]["path"] = "/" + template[0]["path"].rstrip("/")
 
