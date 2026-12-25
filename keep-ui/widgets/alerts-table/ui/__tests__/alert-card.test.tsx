@@ -209,10 +209,57 @@ describe("AlertCard", () => {
     expect(badges).toHaveLength(6);
     const more = within(card).getByTestId("alert-card-more-labels");
     expect(more).toHaveTextContent("+3");
+    expect(more).toHaveAttribute("aria-expanded", "false");
     expect(more).toHaveAttribute(
       "title",
       "key7=value7, key8=value8, key9=value9"
     );
+  });
+
+  it("keeps the visible +N in the accessible name of the collapsed control", () => {
+    const labels: Record<string, unknown> = {};
+    for (let index = 1; index <= 9; index++) {
+      labels[`key${index}`] = `value${index}`;
+    }
+    const { card } = setup({ labels });
+    // Label in Name: the name starts with the visible "+3" and still says
+    // how many labels pressing reveals.
+    expect(
+      within(card).getByRole("button", { name: "+3 show 3 more labels" })
+    ).toBeInTheDocument();
+  });
+
+  it("renders no more-labels button with six or fewer labels", () => {
+    const labels: Record<string, unknown> = {};
+    for (let index = 1; index <= 6; index++) {
+      labels[`key${index}`] = `value${index}`;
+    }
+    const { card } = setup({ labels });
+    expect(within(card).queryByTestId("alert-card-more-labels")).toBeNull();
+  });
+
+  it("expands and collapses the hidden labels through the disclosure without opening the sidebar", () => {
+    const labels: Record<string, unknown> = {};
+    for (let index = 1; index <= 9; index++) {
+      labels[`key${index}`] = `value${index}`;
+    }
+    const { onClick, card } = setup({ labels });
+
+    fireEvent.click(
+      within(card).getByRole("button", { name: "+3 show 3 more labels" })
+    );
+    expect(within(card).getAllByTestId("label-badge")).toHaveLength(9);
+    const less = within(card).getByRole("button", { name: "Show less" });
+    expect(less).toHaveAttribute("aria-expanded", "true");
+    // Every label is visible when expanded, so the hidden list drops too.
+    expect(less).not.toHaveAttribute("title");
+
+    fireEvent.click(less);
+    expect(within(card).getAllByTestId("label-badge")).toHaveLength(6);
+    expect(
+      within(card).getByRole("button", { name: "+3 show 3 more labels" })
+    ).toHaveAttribute("aria-expanded", "false");
+    expect(onClick).not.toHaveBeenCalled();
   });
 
   it("does not render the alertname label as a badge", () => {

@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import { clsx } from "clsx";
 import { isValid } from "date-fns";
 import { flexRender, Row } from "@tanstack/react-table";
@@ -52,6 +53,7 @@ export function AlertCard({
   onClick,
 }: AlertCardProps) {
   const alert = row.original;
+  const [showAllLabels, setShowAllLabels] = useState(false);
   const mappedColor = getMappedColor(alert, severityMapping);
 
   const renderCell = (columnId: string) => {
@@ -76,6 +78,9 @@ export function AlertCard({
     .map(([key, value]) => [key, String(value)] as const);
   const shownLabels = labelEntries.slice(0, MAX_CARD_LABELS);
   const hiddenLabels = labelEntries.slice(MAX_CARD_LABELS);
+  // Collapsed the card shows the first six badges; the disclosure button
+  // expands the row to the full list.
+  const visibleLabels = showAllLabels ? labelEntries : shownLabels;
 
   const handleClick = (event: React.MouseEvent<HTMLDivElement>) => {
     if (isInteractiveClickTarget(event.target)) {
@@ -162,7 +167,7 @@ export function AlertCard({
       )}
       {shownLabels.length > 0 && (
         <div className="mt-3 flex flex-wrap items-center gap-1">
-          {shownLabels.map(([key, value]) => (
+          {visibleLabels.map(([key, value]) => (
             <LabelBadge
               key={key}
               name={key}
@@ -172,15 +177,37 @@ export function AlertCard({
             />
           ))}
           {hiddenLabels.length > 0 && (
-            <span
+            // A title alone leaves the hidden labels out of reach for touch
+            // and keyboard, so the badge is a disclosure. The card click
+            // ignores buttons, so toggling it never opens the sidebar. The
+            // words live in an sr-only suffix: the accessible name then
+            // keeps the visible "+N" (label in name). Once everything is
+            // visible the title drops with the list.
+            <button
+              type="button"
               data-testid="alert-card-more-labels"
               className="inline-flex items-center rounded-md bg-gray-100 px-1.5 text-xs font-medium text-gray-600"
-              title={hiddenLabels
-                .map(([key, value]) => `${key}=${value}`)
-                .join(", ")}
+              aria-expanded={showAllLabels}
+              title={
+                showAllLabels
+                  ? undefined
+                  : hiddenLabels
+                      .map(([key, value]) => `${key}=${value}`)
+                      .join(", ")
+              }
+              onClick={() => setShowAllLabels((current) => !current)}
             >
-              +{hiddenLabels.length}
-            </span>
+              {showAllLabels ? (
+                "Show less"
+              ) : (
+                <>
+                  {`+${hiddenLabels.length}`}
+                  <span className="sr-only">
+                    {` show ${hiddenLabels.length} more labels`}
+                  </span>
+                </>
+              )}
+            </button>
           )}
         </div>
       )}
