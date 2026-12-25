@@ -757,3 +757,59 @@ describe("AlertTableServerSide incident correlate from the sidebar", () => {
     expect(alertActionsProps!.isIncidentSelectorOpen).toBe(true);
   });
 });
+
+describe("AlertTableServerSide create incidents from the last alerts", () => {
+  const firingFiringResolved = [
+    makeAlert({ fingerprint: "fp-1", name: "Alpha" }),
+    makeAlert({ fingerprint: "fp-2", name: "Bravo" }),
+    makeAlert({
+      fingerprint: "fp-3",
+      name: "Charlie",
+      status: Status.Resolved,
+    }),
+  ];
+
+  beforeEach(() => {
+    window.localStorage.clear();
+    alertActionsProps = null;
+    mockSearchParams = new URLSearchParams({
+      createIncidentsFromLastAlerts: "2",
+    });
+    jest.clearAllMocks();
+  });
+
+  it("selects the last N alerts of the page in server order with sections active", () => {
+    seedView("cards", "status");
+    render(<Harness alerts={firingFiringResolved} />);
+    expect(screen.getAllByTestId("alert-card-section")).toHaveLength(2);
+
+    expect(alertActionsProps!.selectedAlertsFingerprints).toEqual([
+      "fp-2",
+      "fp-3",
+    ]);
+    expect(alertActionsProps!.isCreateIncidentWithAIOpen).toBe(true);
+  });
+
+  it("selects the last N alerts of the page in server order without grouping", () => {
+    seedView("cards", null);
+    render(<Harness alerts={firingFiringResolved} />);
+    expect(screen.queryByTestId("alert-card-section")).toBeNull();
+
+    expect(alertActionsProps!.selectedAlertsFingerprints).toEqual([
+      "fp-2",
+      "fp-3",
+    ]);
+    expect(alertActionsProps!.isCreateIncidentWithAIOpen).toBe(true);
+  });
+
+  it("selects the same last N alerts in the Table view", () => {
+    seedView("table", null);
+    render(<Harness alerts={firingFiringResolved} />);
+
+    expect(alertActionsProps!.selectedAlertsFingerprints).toEqual([
+      "fp-2",
+      "fp-3",
+    ]);
+    expect(alertActionsProps!.isCreateIncidentWithAIOpen).toBe(true);
+  });
+});

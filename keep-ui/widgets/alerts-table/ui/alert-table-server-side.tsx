@@ -460,7 +460,13 @@ export function AlertTableServerSide({
       return;
     }
 
-    const lastAlerts = table.getRowModel().rows.slice(-lastAlertsNumber);
+    // The core row model holds one row per alert of the current server page,
+    // in server order, independent of grouping; sorting and pagination are
+    // manual (manualSorting, manualPagination), so the rows keep the order
+    // the API returned. The grouped row model would hand out sections here:
+    // slice(-N) over it picks group representatives instead of the last N
+    // alerts.
+    const lastAlerts = table.getCoreRowModel().rows.slice(-lastAlertsNumber);
     const alertsFingerprints = lastAlerts.map(
       (alert) => alert.original.fingerprint
     );
