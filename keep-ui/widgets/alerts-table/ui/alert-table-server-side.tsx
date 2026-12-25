@@ -455,15 +455,18 @@ export function AlertTableServerSide({
   // handle "create incident with AI from last 25 alerts" if ?createIncidentsFromLastAlerts=25
   const searchParams = useSearchParams();
   useEffect(() => {
-    if (alerts.length === 0 && selectedAlertsFingerprints.length) {
-      return;
-    }
-
     const lastAlertsCount = searchParams.get("createIncidentsFromLastAlerts");
     const lastAlertsNumber = lastAlertsCount
       ? parseInt(lastAlertsCount)
       : undefined;
     if (!lastAlertsNumber) {
+      return;
+    }
+    // The table mounts before the first page arrives, so wait for it:
+    // reading the parameter now would select nothing and drop it from the
+    // URL. The effect runs again when alerts.length changes. An empty feed
+    // keeps the parameter and the modal closed.
+    if (alerts.length === 0) {
       return;
     }
 

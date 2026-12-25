@@ -112,10 +112,11 @@ jest.mock("@/features/alerts/alert-detail-sidebar", () => ({
 // jest.setup.ts pins useSearchParams to an empty query string; the tests for
 // ?createIncidentsFromLastAlerts need a controllable query string.
 let mockSearchParams = new URLSearchParams();
+const mockRouterReplace = jest.fn();
 jest.mock("next/navigation", () => ({
   useRouter: () => ({
     push: jest.fn(),
-    replace: jest.fn(),
+    replace: mockRouterReplace,
     back: jest.fn(),
   }),
   usePathname: () => "/alerts/feed",
@@ -833,6 +834,74 @@ describe("AlertTableServerSide create incidents from the last alerts", () => {
       "fp-3",
     ]);
     expect(alertActionsProps!.isCreateIncidentWithAIOpen).toBe(true);
+  });
+
+  it("waits for the first page before selecting the last N alerts", () => {
+    seedView("cards", "status");
+    // Cold start: the page mounts the table before the client query
+    // delivers the first page of alerts.
+    const view = render(<Harness alerts={[]} />);
+
+    // While the table is empty nothing happens: no selection, the modal
+    // flag is untouched (AlertActions stays unmounted) and the parameter
+    // is not removed from the URL.
+    expect(mockRouterReplace).not.toHaveBeenCalled();
+    expect(alertActionsProps).toBeNull();
+
+    view.rerender(<Harness alerts={firingFiringResolved} />);
+    expect(screen.getAllByTestId("alert-card-section")).toHaveLength(2);
+
+    expect(alertActionsProps!.selectedAlertsFingerprints).toEqual([
+      "fp-2",
+      "fp-3",
+    ]);
+    expect(alertActionsProps!.isCreateIncidentWithAIOpen).toBe(true);
+    expect(mockRouterReplace).toHaveBeenCalledTimes(1);
+    const [replacedUrl] = mockRouterReplace.mock.calls[0] as [string];
+    expect(replacedUrl).not.toContain("createIncidentsFromLastAlerts");
+  });
+
+  it("keeps the parameter and the modal closed on an empty feed", () => {
+    seedView("cards", "status");
+    render(<Harness alerts={[]} />);
+
+    // An empty feed is not a first page in flight: the parameter stays in
+    // the URL, the modal flag is not set (AlertActions stays unmounted).
+    expect(mockRouterReplace).not.toHaveBeenCalled();
+    expect(alertActionsProps).toBeNull();
+  });
+
+  it("selects the whole page when it is shorter than N", () => {
+    seedView("cards", null);
+    // The incidents pages navigate with ?createIncidentsFromLastAlerts=50,
+    // larger than a short first page: the last 50 of 2 alerts is all of it.
+    mockSearchParams = new URLSearchParams({
+      createIncidentsFromLastAlerts: "50",
+    });
+    render(<Harness alerts={firingFiringResolved.slice(0, 2)} />);
+
+    expect(alertActionsProps!.selectedAlertsFingerprints).toEqual([
+      "fp-1",
+      "fp-2",
+    ]);
+    expect(alertActionsProps!.isCreateIncidentWithAIOpen).toBe(true);
+    expect(mockRouterReplace).toHaveBeenCalledTimes(1);
+    const [replacedUrl] = mockRouterReplace.mock.calls[0] as [string];
+    expect(replacedUrl).not.toContain("createIncidentsFromLastAlerts");
+  });
+
+  it("selects the one alert of a single-alert page when N is one", () => {
+    seedView("cards", null);
+    mockSearchParams = new URLSearchParams({
+      createIncidentsFromLastAlerts: "1",
+    });
+    render(<Harness alerts={[firingFiringResolved[0]]} />);
+
+    expect(alertActionsProps!.selectedAlertsFingerprints).toEqual(["fp-1"]);
+    expect(alertActionsProps!.isCreateIncidentWithAIOpen).toBe(true);
+    expect(mockRouterReplace).toHaveBeenCalledTimes(1);
+    const [replacedUrl] = mockRouterReplace.mock.calls[0] as [string];
+    expect(replacedUrl).not.toContain("createIncidentsFromLastAlerts");
   });
 });
 
