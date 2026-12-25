@@ -84,6 +84,18 @@ export function AlertCard({
     onClick(alert);
   };
 
+  // The name button is the card's keyboard access to the sidebar. A native
+  // button activates on Enter and Space, but that activation does not run in
+  // jsdom; preventDefault here also stops real browsers from firing a second
+  // synthetic click on top of this handler.
+  const handleNameKeyDown = (event: React.KeyboardEvent<HTMLButtonElement>) => {
+    if (event.key !== "Enter" && event.key !== " ") {
+      return;
+    }
+    event.preventDefault();
+    onClick(alert);
+  };
+
   const receivedDate =
     alert.lastReceived instanceof Date
       ? alert.lastReceived
@@ -108,12 +120,16 @@ export function AlertCard({
       <div className="flex items-center gap-2">
         {renderCell("checkbox")}
         {renderCell("status")}
-        <span
-          className="flex-1 truncate font-semibold text-tremor-content-emphasis"
+        <button
+          type="button"
+          data-testid="alert-card-name"
+          className="min-w-0 flex-1 truncate text-left font-semibold text-tremor-content-emphasis focus-visible:outline focus-visible:outline-2 focus-visible:outline-orange-500"
           title={alert.name}
+          onClick={() => onClick(alert)}
+          onKeyDown={handleNameKeyDown}
         >
           {alert.name}
-        </span>
+        </button>
         {renderCell("alertMenu")}
       </div>
       <div className="mt-1.5 flex items-center gap-1.5 text-xs text-tremor-content-subtle">

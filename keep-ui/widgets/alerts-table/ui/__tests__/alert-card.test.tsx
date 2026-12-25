@@ -1,5 +1,11 @@
 import React, { useState } from "react";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import {
+  createEvent,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from "@testing-library/react";
 import {
   getCoreRowModel,
   RowSelectionState,
@@ -303,6 +309,41 @@ describe("AlertCard", () => {
     fireEvent.click(card);
     expect(onClick).toHaveBeenCalledTimes(1);
     expect(onClick).toHaveBeenCalledWith(alert);
+  });
+
+  it("opens the alert once when the name button is clicked", () => {
+    const { onClick, alert, card } = setup();
+    const name = within(card).getByRole("button", {
+      name: "Payment service down",
+    });
+    fireEvent.click(name);
+    expect(onClick).toHaveBeenCalledTimes(1);
+    expect(onClick).toHaveBeenCalledWith(alert);
+  });
+
+  // The card itself stays pointer-only; the name button is its keyboard
+  // access to the sidebar.
+  it.each([["Enter"], [" "]])(
+    "opens the alert from the keyboard with %s on the focused name button",
+    (key) => {
+      const { onClick, alert, card } = setup();
+      const name = within(card).getByRole("button", {
+        name: "Payment service down",
+      });
+      name.focus();
+      const event = createEvent.keyDown(name, { key });
+      const preventDefault = jest.spyOn(event, "preventDefault");
+      fireEvent(name, event);
+      expect(onClick).toHaveBeenCalledTimes(1);
+      expect(onClick).toHaveBeenCalledWith(alert);
+      expect(preventDefault).toHaveBeenCalledTimes(1);
+    }
+  );
+
+  it("keeps the card a plain div without role or tab index", () => {
+    const { card } = setup();
+    expect(card).not.toHaveAttribute("role");
+    expect(card).not.toHaveAttribute("tabindex");
   });
 
   it.each([
