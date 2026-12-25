@@ -4194,7 +4194,9 @@ def create_incident_from_dto(
         #       where all of these are calculated inside add_alerts_to_incident
         incident_dict = {
             "user_summary": incident_dto.user_summary,
-            "generated_summary": incident_dto.description,
+            # "description" is not part of the IncidentDto schema, only of the suggestion
+            "generated_summary": incident_dto.dict().get("description")
+            or incident_dto.generated_summary,
             "user_generated_name": incident_dto.user_generated_name,
             "ai_generated_name": incident_dto.dict().get("name"),
             "assignee": incident_dto.assignee,
