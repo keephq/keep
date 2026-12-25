@@ -8,6 +8,7 @@ import json
 import logging
 import os
 import random
+import re
 from typing import Union
 
 import pydantic
@@ -765,10 +766,22 @@ class ZabbixProvider(BaseProvider):
                 last_received, "%Y.%m.%d %H:%M:%S"
             ).isoformat()
 
-        update_action = event.get("update_action", "")
-        if update_action == "acknowledged":
+        # {EVENT.UPDATE.ACTION} can name several actions at once, e.g.
+        # "acknowledged and commented", and "unsuppressed" (sent when the
+        # problem is unsuppressed, for example by this provider's own
+        # unsuppress action) must not be read as "suppressed". So compare
+        # whole action names instead of substrings.
+        update_action = event.get("update_action") or ""
+        update_actions = {
+            action.strip()
+            for action in re.split(r",|\band\b", update_action.lower())
+        }
+        if "acknowledged" in update_actions:
             status = AlertStatus.ACKNOWLEDGED
-        elif "suppressed" in update_action:
+        elif any(action.partition(" ")[0] == "suppressed" for action in update_actions):
+            # Zabbix 7.0 appends a duration to "suppressed" ("suppressed
+            # indefinitely", "suppressed until <datetime>"), so match on the
+            # first word of each action ("unsuppressed" stays excluded).
             status = AlertStatus.SUPPRESSED
 
         return AlertDto(
