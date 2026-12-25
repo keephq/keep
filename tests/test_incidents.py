@@ -29,6 +29,7 @@ from keep.api.core.db import (
 )
 from keep.api.core.db_utils import get_json_extract_field
 from keep.api.core.dependencies import SINGLE_TENANT_EMAIL, SINGLE_TENANT_UUID
+from keep.api.core.incidents import get_last_incidents_by_cel
 from keep.api.models.alert import AlertDto, AlertSeverity, AlertStatus
 from keep.api.models.db.alert import (
     NULL_FOR_DELETED_AT,
@@ -375,6 +376,21 @@ def test_get_last_incidents(db_session, create_alert):
     )
     assert len(incidents_with_filters_5) == 30  # half of incidents
     assert all(["keep" in i.affected_services for i in incidents_with_filters_5])
+
+    # The CEL-backed query used by the incidents API must apply the same filters
+    # as the legacy query (keephq/keep#6987).
+    with patch("keep.api.core.incidents.engine", db_session.bind):
+        for filters in [filters_1, filters_2, filters_3, filters_4, filters_5]:
+            incidents_legacy, count_legacy = get_last_incidents(
+                SINGLE_TENANT_UUID, is_candidate=False, filters=filters, limit=100
+            )
+            incidents_by_cel, count_by_cel = get_last_incidents_by_cel(
+                SINGLE_TENANT_UUID, is_candidate=False, filters=filters, limit=100
+            )
+            assert count_by_cel == count_legacy == len(incidents_by_cel), filters
+            assert {incident.id for incident in incidents_by_cel} == {
+                incident.id for incident in incidents_legacy
+            }, filters
 
 
 @pytest.mark.parametrize("test_app", ["NO_AUTH"], indirect=True)
