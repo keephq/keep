@@ -314,7 +314,7 @@ export function LabelColorsSelection({ onClose }: { onClose?: () => void }) {
                 }
               >
                 <SelectItem value="values">Values</SelectItem>
-                <SelectItem value="unique">Unique</SelectItem>
+                <SelectItem value="unique">Generated</SelectItem>
               </Select>
             </div>
 
@@ -402,7 +402,8 @@ export function LabelColorsSelection({ onClose }: { onClose?: () => void }) {
               </>
             ) : (
               <span className="text-gray-400 text-sm">
-                A stable color is generated for every value.
+                A color is generated from a hash of the value. Different values
+                can get similar colors.
               </span>
             )}
           </div>

@@ -367,14 +367,20 @@ describe("LabelColorsSelection", () => {
     expect(screen.queryByTestId("label-colors-rule-2")).not.toBeInTheDocument();
   });
 
-  it("switching a rule to Unique hides its value rows and back shows them", () => {
+  it("switching a rule to Generated hides its value rows and back shows them", () => {
     setup(
       makeConfig({ rules: [makeRule({ values: { critical: "#ff0000" } })] })
     );
-    chooseMode(0, "Unique");
+    chooseMode(0, "Generated");
+    const rule = screen.getByTestId("label-colors-rule-0");
+    expect(within(rule).getByLabelText("Color mode")).toHaveTextContent(
+      "Generated"
+    );
     expect(screen.queryByLabelText("Value")).not.toBeInTheDocument();
     expect(
-      screen.getByText("A stable color is generated for every value.")
+      screen.getByText(
+        "A color is generated from a hash of the value. Different values can get similar colors."
+      )
     ).toBeInTheDocument();
     chooseMode(0, "Values");
     expect(screen.getByLabelText("Value")).toHaveValue("critical");
