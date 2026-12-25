@@ -317,34 +317,42 @@ class AISuggestionBl:
         )
 
         for incident_with_feedback in incidents_with_feedback:
+            # "name" and "alerts" are not part of the IncidentDto schema. They are here
+            # only if the client sent them back from the suggestion.
+            incident = incident_with_feedback["incident"]
+            incident_name = (
+                incident.get("name")
+                or incident.get("user_generated_name")
+                or incident.get("ai_generated_name")
+            )
             if not incident_with_feedback["accepted"]:
                 self.logger.info(
-                    f"Incident {incident_with_feedback['incident']['name']} rejected by user, skipping creation"
+                    f"Incident {incident_name} rejected by user, skipping creation"
                 )
                 continue
 
             try:
                 # Create the incident
-                incident_dto = IncidentDto.parse_obj(incident_with_feedback["incident"])
+                incident_dto = IncidentDto.parse_obj(incident)
                 created_incident = incident_bl.create_incident(
                     incident_dto, generated_from_ai=True
                 )
 
                 # Add alerts to the created incident
                 alert_ids = [
-                    alert["fingerprint"]
-                    for alert in incident_with_feedback["incident"]["alerts"]
+                    alert["fingerprint"] for alert in incident.get("alerts") or []
                 ]
-                await incident_bl.add_alerts_to_incident(created_incident.id, alert_ids)
+                if alert_ids:
+                    await incident_bl.add_alerts_to_incident(
+                        created_incident.id, alert_ids
+                    )
 
                 committed_incidents.append(created_incident)
-                self.logger.info(
-                    f"Incident {incident_with_feedback['incident']['name']} created successfully"
-                )
+                self.logger.info(f"Incident {incident_name} created successfully")
 
             except Exception as e:
                 self.logger.error(
-                    f"Failed to create incident {incident_with_feedback['incident']['name']}: {str(e)}"
+                    f"Failed to create incident {incident_name}: {str(e)}"
                 )
 
         return committed_incidents
