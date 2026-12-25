@@ -8,6 +8,8 @@ import {
 } from "@tanstack/react-table";
 import { AlertDto } from "@/entities/alerts/model";
 import { Severity, Status } from "@/entities/alerts/model/types";
+import { useSeverityMapping } from "@/entities/alerts/model/useSeverityMapping";
+import { useLabelColors } from "@/entities/alerts/model/useLabelColors";
 import { useAlertTableCols } from "@/widgets/alerts-table/lib/alert-table-utils";
 import { AlertCard } from "@/widgets/alerts-table/ui/alert-card";
 
@@ -42,9 +44,10 @@ jest.mock("@/features/alerts/alert-menu", () => ({
   ),
 }));
 
-// useLocalStorage, useSeverityMapping and useLabelColors stay real: the card
-// reads its colors and mapping from browser localStorage, and the tests set
-// rules through jsdom localStorage.
+// useLocalStorage, useSeverityMapping and useLabelColors stay real: the
+// harness reads the configs from browser localStorage like AlertsCardsBody
+// does and passes them down, and the tests set rules through jsdom
+// localStorage.
 
 const makeAlert = (overrides: Partial<AlertDto> = {}): AlertDto => ({
   id: "alert-1",
@@ -95,10 +98,18 @@ function Harness({
     getCoreRowModel: getCoreRowModel(),
   });
   const row = table.getRowModel().rows[0];
+  const { severityMapping } = useSeverityMapping();
+  const [labelColorConfig] = useLabelColors();
   return (
     <>
       <output data-testid="selected">{String(row.getIsSelected())}</output>
-      <AlertCard row={row} isLastViewed={isLastViewed} onClick={onClick} />
+      <AlertCard
+        row={row}
+        severityMapping={severityMapping}
+        labelColorConfig={labelColorConfig}
+        isLastViewed={isLastViewed}
+        onClick={onClick}
+      />
     </>
   );
 }

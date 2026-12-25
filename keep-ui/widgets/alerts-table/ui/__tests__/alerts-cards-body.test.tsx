@@ -73,9 +73,6 @@ interface BodyHarnessProps {
   lastViewedAlert?: string | null;
   groupExpansionState?: ReturnType<typeof useGroupExpansion>;
   onRowClick?: (alert: AlertDto) => void;
-  // Pass the harness-owned hook instance to the body, so the harness
-  // buttons drive the same expansion state the body reads.
-  driveExpansion?: boolean;
   // Generated label columns of the table.
   additionalCols?: string[];
 }
@@ -88,7 +85,6 @@ function BodyHarness({
   lastViewedAlert = null,
   groupExpansionState,
   onRowClick = () => {},
-  driveExpansion = false,
   additionalCols = ["labels.env"],
 }: BodyHarnessProps) {
   const baseColumns = useAlertTableCols({
@@ -109,6 +105,8 @@ function BodyHarness({
     autoResetPageIndex: false,
     autoResetExpanded: false,
   });
+  // The body requires an expansion state: the harness passes its own
+  // instance, so the harness buttons drive what the body reads.
   const localExpansion = useGroupExpansion(true);
   const expansion = groupExpansionState ?? localExpansion;
   return (
@@ -140,7 +138,7 @@ function BodyHarness({
         pageSize={pageSize}
         lastViewedAlert={lastViewedAlert}
         onRowClick={onRowClick}
-        groupExpansionState={driveExpansion ? expansion : groupExpansionState}
+        groupExpansionState={expansion}
       />
     </div>
   );
@@ -283,7 +281,6 @@ describe("AlertsCardsBody", () => {
     render(
       <BodyHarness
         grouping={["severity"]}
-        driveExpansion
         alerts={[
           alertBySeverity("fp-c", "Charlie", Severity.Critical),
           alertBySeverity("fp-w", "Whiskey", Severity.Warning),

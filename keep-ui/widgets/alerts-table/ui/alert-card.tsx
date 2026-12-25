@@ -6,11 +6,11 @@ import { flexRender, Row } from "@tanstack/react-table";
 import { AlertDto } from "@/entities/alerts/model";
 import {
   getMappedColor,
-  useSeverityMapping,
+  SeverityMappingConfig,
 } from "@/entities/alerts/model/useSeverityMapping";
 import {
+  LabelColorConfig,
   resolveLabelColor,
-  useLabelColors,
 } from "@/entities/alerts/model/useLabelColors";
 import { DynamicImageProviderIcon } from "@/components/ui";
 import { LabelBadge } from "@/shared/ui/LabelBadge/LabelBadge";
@@ -34,6 +34,10 @@ const HIDDEN_LABEL_KEYS = ["alertname"];
 
 interface AlertCardProps {
   row: Row<AlertDto>;
+  // Both configs are read once in AlertsCardsBody and passed down, so the
+  // list does not resubscribe to the same localStorage documents per card.
+  severityMapping: SeverityMappingConfig;
+  labelColorConfig: LabelColorConfig;
   isLastViewed?: boolean;
   onClick: (alert: AlertDto) => void;
 }
@@ -42,13 +46,12 @@ interface AlertCardProps {
 // cells of the table columns, so they behave exactly as in the table.
 export function AlertCard({
   row,
+  severityMapping,
+  labelColorConfig,
   isLastViewed = false,
   onClick,
 }: AlertCardProps) {
   const alert = row.original;
-  const { severityMapping } = useSeverityMapping();
-  const [labelColorConfig] = useLabelColors();
-
   const mappedColor = getMappedColor(alert, severityMapping);
 
   const renderCell = (columnId: string) => {

@@ -2,6 +2,14 @@
 
 import { Table } from "@tanstack/react-table";
 import { AlertDto } from "@/entities/alerts/model";
+import {
+  SeverityMappingConfig,
+  useSeverityMapping,
+} from "@/entities/alerts/model/useSeverityMapping";
+import {
+  LabelColorConfig,
+  useLabelColors,
+} from "@/entities/alerts/model/useLabelColors";
 import { useGroupExpansion } from "@/utils/hooks/useGroupExpansion";
 import { AlertCard } from "@/widgets/alerts-table/ui/alert-card";
 import {
@@ -18,7 +26,7 @@ interface AlertsCardsBodyProps {
   pageSize?: number;
   lastViewedAlert: string | null;
   onRowClick: (alert: AlertDto) => void;
-  groupExpansionState?: ReturnType<typeof useGroupExpansion>;
+  groupExpansionState: ReturnType<typeof useGroupExpansion>;
 }
 
 // Body of the Cards view: rows of the same table instance as cards, grouped
@@ -31,10 +39,12 @@ export function AlertsCardsBody({
   onRowClick,
   groupExpansionState,
 }: AlertsCardsBodyProps) {
-  // Use the provided expansion state or create a local one
-  const localGroupExpansion = useGroupExpansion(true);
+  // Both color configs are read once for the whole list: a hook per card
+  // would resubscribe to the same localStorage documents for every row.
+  const { severityMapping } = useSeverityMapping();
+  const [labelColorConfig] = useLabelColors();
   const { isGroupExpanded, toggleGroup, initializeGroup, removeGroup } =
-    groupExpansionState || localGroupExpansion;
+    groupExpansionState;
 
   if (showSkeleton) {
     return (
@@ -74,6 +84,8 @@ export function AlertsCardsBody({
         <AlertCardSection
           key={renderingKeyFor(row.id, index)}
           row={row}
+          severityMapping={severityMapping}
+          labelColorConfig={labelColorConfig}
           isExpanded={isGroupExpanded(row.id)}
           lastViewedAlert={lastViewedAlert}
           onToggle={() => toggleGroup(row.id)}
@@ -88,6 +100,8 @@ export function AlertsCardsBody({
             <AlertCard
               key={renderingKeyFor(row.id, index)}
               row={row}
+              severityMapping={severityMapping}
+              labelColorConfig={labelColorConfig}
               isLastViewed={row.original.fingerprint === lastViewedAlert}
               onClick={onRowClick}
             />

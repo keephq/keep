@@ -8,8 +8,9 @@ import { AlertDto } from "@/entities/alerts/model";
 import {
   getMappedColor,
   getMappedColorForValue,
-  useSeverityMapping,
+  SeverityMappingConfig,
 } from "@/entities/alerts/model/useSeverityMapping";
+import { LabelColorConfig } from "@/entities/alerts/model/useLabelColors";
 import { isInteractiveClickTarget } from "@/widgets/alerts-table/lib/row-click";
 import { useStickyCoverHeight } from "@/widgets/alerts-table/lib/use-sticky-cover-height";
 import { AlertCard } from "@/widgets/alerts-table/ui/alert-card";
@@ -106,6 +107,10 @@ export function sortAlertCardSections(rows: Row<AlertDto>[]): Row<AlertDto>[] {
 
 interface AlertCardSectionProps {
   row: Row<AlertDto>; // the grouped row
+  // Both configs are read once in AlertsCardsBody: the section paints its
+  // dot with the mapping and hands both down to its cards.
+  severityMapping: SeverityMappingConfig;
+  labelColorConfig: LabelColorConfig;
   isExpanded: boolean;
   lastViewedAlert: string | null;
   onToggle: () => void;
@@ -118,6 +123,8 @@ interface AlertCardSectionProps {
 // cards of one group. The whole header is the toggle, like a table group row.
 export function AlertCardSection({
   row,
+  severityMapping,
+  labelColorConfig,
   isExpanded,
   lastViewedAlert,
   onToggle,
@@ -128,7 +135,6 @@ export function AlertCardSection({
   const sectionKey = row.id;
   const sentinelRef = useRef<HTMLDivElement | null>(null);
   const coverHeight = useStickyCoverHeight(sentinelRef);
-  const { severityMapping } = useSeverityMapping();
   const isSeveritySection = isSeveritySectionColumn(row.groupingColumnId);
   // The mapping paints the dot by the section's own value: a labels.severity
   // section follows the label value, not the alert's own severity field (the
@@ -221,6 +227,8 @@ export function AlertCardSection({
             <AlertCard
               key={`${subRow.id}-${index}`}
               row={subRow}
+              severityMapping={severityMapping}
+              labelColorConfig={labelColorConfig}
               isLastViewed={subRow.original.fingerprint === lastViewedAlert}
               onClick={onRowClick}
             />

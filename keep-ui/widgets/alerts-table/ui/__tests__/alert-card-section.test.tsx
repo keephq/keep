@@ -15,6 +15,8 @@ import {
 } from "@tanstack/react-table";
 import { AlertDto } from "@/entities/alerts/model";
 import { Severity, Status } from "@/entities/alerts/model/types";
+import { useSeverityMapping } from "@/entities/alerts/model/useSeverityMapping";
+import { useLabelColors } from "@/entities/alerts/model/useLabelColors";
 import { useAlertTableCols } from "@/widgets/alerts-table/lib/alert-table-utils";
 import {
   getAlertCardSectionTitle,
@@ -59,8 +61,9 @@ jest.mock("@/features/alerts/alert-menu", () => ({
 }));
 
 // useLocalStorage, useSeverityMapping and useLabelColors stay real: the
-// section reads its colors and mapping from browser localStorage, and the
-// tests set rules through jsdom localStorage.
+// harness reads the mapping from browser localStorage like AlertsCardsBody
+// does and passes it down, and the tests set rules through jsdom
+// localStorage.
 
 const makeAlert = (overrides: Partial<AlertDto> = {}): AlertDto => ({
   id: "alert-1",
@@ -121,33 +124,27 @@ function SectionHarness({
     autoResetExpanded: false,
   });
   const rows = table.getRowModel().rows;
+  const { severityMapping } = useSeverityMapping();
+  const [labelColorConfig] = useLabelColors();
+  const commonProps = {
+    severityMapping,
+    labelColorConfig,
+    isExpanded,
+    lastViewedAlert: null,
+    onToggle,
+    onInitialized,
+    onRowClick,
+  };
   if (allSections) {
     return (
       <>
         {rows.map((row) => (
-          <AlertCardSection
-            key={row.id}
-            row={row}
-            isExpanded={isExpanded}
-            lastViewedAlert={null}
-            onToggle={onToggle}
-            onInitialized={onInitialized}
-            onRowClick={onRowClick}
-          />
+          <AlertCardSection key={row.id} row={row} {...commonProps} />
         ))}
       </>
     );
   }
-  return (
-    <AlertCardSection
-      row={rows[sectionIndex]}
-      isExpanded={isExpanded}
-      lastViewedAlert={null}
-      onToggle={onToggle}
-      onInitialized={onInitialized}
-      onRowClick={onRowClick}
-    />
-  );
+  return <AlertCardSection row={rows[sectionIndex]} {...commonProps} />;
 }
 
 const setupHarness = (props: SectionHarnessProps) => {
