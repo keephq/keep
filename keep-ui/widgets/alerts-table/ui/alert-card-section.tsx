@@ -48,6 +48,11 @@ const isSeveritySectionColumn = (columnId: string | null | undefined) =>
 
 export const NO_SECTION_VALUE_TITLE = "None";
 
+// Grid of the cards list. The minimum collapses below 320px, so a narrow
+// viewport shrinks the columns instead of clipping the cards.
+export const CARDS_GRID_CLASS_NAME =
+  "grid gap-4 grid-cols-[repeat(auto-fill,minmax(min(320px,100%),1fr))]";
+
 // Keys the table model produces for "no value"; see getAlertCardSectionTitle.
 const NO_VALUE_GROUP_KEYS = new Set(["", "undefined", "null"]);
 
@@ -222,7 +227,7 @@ export function AlertCardSection({
         </span>
       </div>
       {isExpanded && (
-        <div className="mb-5 grid gap-4 grid-cols-[repeat(auto-fill,minmax(320px,1fr))]">
+        <div className={clsx("mb-5", CARDS_GRID_CLASS_NAME)}>
           {row.subRows.map((subRow, index) => (
             <AlertCard
               key={`${subRow.id}-${index}`}

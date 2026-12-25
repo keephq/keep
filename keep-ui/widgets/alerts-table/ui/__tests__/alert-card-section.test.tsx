@@ -349,6 +349,11 @@ describe("AlertCardSection", () => {
     });
     const cards = screen.getAllByTestId("alert-card");
     expect(cards).toHaveLength(2);
+    // The grid minimum collapses below 320px, so a narrow viewport clips
+    // nothing.
+    expect(cards[0].parentElement).toHaveClass(
+      "grid-cols-[repeat(auto-fill,minmax(min(320px,100%),1fr))]"
+    );
     expect(screen.getByText("Alpha")).toBeInTheDocument();
     expect(screen.getByText("Bravo")).toBeInTheDocument();
   });

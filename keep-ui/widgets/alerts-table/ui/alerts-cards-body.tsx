@@ -14,11 +14,9 @@ import { useGroupExpansion } from "@/utils/hooks/useGroupExpansion";
 import { AlertCard } from "@/widgets/alerts-table/ui/alert-card";
 import {
   AlertCardSection,
+  CARDS_GRID_CLASS_NAME,
   sortAlertCardSections,
 } from "@/widgets/alerts-table/ui/alert-card-section";
-
-const CARDS_GRID_CLASS_NAME =
-  "grid gap-4 grid-cols-[repeat(auto-fill,minmax(320px,1fr))]";
 
 interface AlertsCardsBodyProps {
   table: Table<AlertDto>;

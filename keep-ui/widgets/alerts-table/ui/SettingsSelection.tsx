@@ -56,8 +56,10 @@ export default function SettingsSelection({
             aria-label="Settings"
           />
           <Popover.Overlay className="fixed inset-0 bg-black opacity-30 z-20" />
+          {/* The fixed 600px panel must not hang off a narrow viewport:
+              the max-width keeps a 1rem margin on each side. */}
           <Popover.Panel
-            className="bg-white z-30 p-4 rounded-sm w-[600px]"
+            className="bg-white z-30 p-4 rounded-sm w-[600px] max-w-[calc(100vw-2rem)]"
             ref={refs.setFloating}
             data-testid="settings-panel"
             style={{

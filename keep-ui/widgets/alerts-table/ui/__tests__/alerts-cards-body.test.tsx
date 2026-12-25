@@ -167,6 +167,10 @@ describe("AlertsCardsBody", () => {
     expect(cards).toHaveLength(2);
     expect(cards[0].parentElement).toBe(cards[1].parentElement);
     expect(cards[0].parentElement).toHaveClass("grid");
+    // The minimum collapses below 320px, so a narrow viewport clips nothing.
+    expect(cards[0].parentElement).toHaveClass(
+      "grid-cols-[repeat(auto-fill,minmax(min(320px,100%),1fr))]"
+    );
     expect(screen.queryByTestId("alert-card-section")).toBeNull();
   });
 
@@ -380,6 +384,9 @@ describe("AlertsCardsBody", () => {
     );
     const skeleton = screen.getByTestId("alerts-cards-skeleton");
     expect(skeleton.children).toHaveLength(50);
+    expect(skeleton).toHaveClass(
+      "grid-cols-[repeat(auto-fill,minmax(min(320px,100%),1fr))]"
+    );
     expect(screen.queryByTestId("alert-card")).toBeNull();
 
     view.rerender(
