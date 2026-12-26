@@ -114,6 +114,8 @@ class AlertDto(BaseModel):
         None  # The time the alert started - e.g. if alert triggered multiple times, it will be the time of the first trigger (calculated on querying)
     )
     isNoisy: bool = False  # Whether the alert is noisy
+    # number of comments for this fingerprint (alertcomment table)
+    comments_count: int = 0
 
     enriched_fields: list = []
     incident: str | None = None
@@ -367,6 +369,32 @@ class DismissRequestBody(BaseModel):
 class EnrichAlertNoteRequestBody(BaseModel):
     note: str
     fingerprint: str
+
+
+class AddAlertCommentRequestBody(BaseModel):
+    comment: str
+
+
+class AlertCommentDto(BaseModel):
+    id: uuid.UUID
+    fingerprint: str
+    user_id: str
+    comment: str
+    created_at: datetime.datetime
+    edited_at: Optional[datetime.datetime] = None
+    edited: bool = False
+
+    @classmethod
+    def from_orm(cls, alert_comment) -> "AlertCommentDto":
+        return cls(
+            id=alert_comment.id,
+            fingerprint=alert_comment.fingerprint,
+            user_id=alert_comment.user_id,
+            comment=alert_comment.comment,
+            created_at=alert_comment.created_at,
+            edited_at=alert_comment.edited_at,
+            edited=alert_comment.edited_at is not None,
+        )
 
 
 class EnrichAlertRequestBody(BaseModel):

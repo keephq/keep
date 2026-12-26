@@ -35,6 +35,7 @@ class ActionType(enum.Enum):
     # commented
     COMMENT = "a comment was added to the alert"
     UNCOMMENT = "a comment was removed from the alert"
+    COMMENT_EDIT = "a comment was edited"
     MAINTENANCE = "Alert is in maintenance window"
     MAINTENANCE_EXPIRED = "Alert has been removed from maintenance window"
     DISMISSAL_EXPIRED = "Alert dismissal expired"

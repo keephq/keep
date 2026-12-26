@@ -1,6 +1,6 @@
 import logging
 from datetime import datetime
-from typing import List
+from typing import List, Optional
 from uuid import UUID, uuid4
 
 from pydantic import PrivateAttr
@@ -320,7 +320,10 @@ class AlertAudit(SQLModel, table=True):
     # what
     action: str = Field(nullable=False)
     description: str = Field(sa_column=Column(TEXT))
-    
+    # the alert comment this audit event refers to; None for non-comment
+    # events and for rows written before the column existed
+    comment_id: Optional[UUID] = Field(default=None, index=True)
+
     mentions: list["CommentMention"] = Relationship(
         back_populates="alert_audit",
         sa_relationship_kwargs={"lazy": "selectin"}
@@ -358,4 +361,33 @@ class CommentMention(SQLModel, table=True):
         Index("ix_comment_mention_mentioned_user_id", "mentioned_user_id"),
         Index("ix_comment_mention_tenant_id", "tenant_id"),
         UniqueConstraint("comment_id", "mentioned_user_id", name="uq_comment_mention"),
+    )
+
+
+class AlertComment(SQLModel, table=True):
+    """A user comment on an alert, stored in its own dedicated table."""
+
+    id: UUID = Field(default_factory=uuid4, primary_key=True)
+    fingerprint: str = Field(nullable=False)
+    tenant_id: str = Field(nullable=False)
+    comment: str = Field(sa_column=Column(TEXT))
+    user_id: str = Field(nullable=False)
+    created_at: datetime = Field(default_factory=datetime.utcnow, nullable=False)
+    edited_at: Optional[datetime] = Field(default=None, nullable=True)
+
+    __table_args__ = (
+        # named to match the alert_comment_table migration; create_all-based
+        # environments (tests) and alembic must agree on the schema
+        ForeignKeyConstraint(
+            ["tenant_id"],
+            ["tenant.id"],
+            name="fk_alertcomment_tenant_cascade",
+            ondelete="CASCADE",
+        ),
+        Index(
+            "ix_alert_comment_tenant_fp_created",
+            "tenant_id",
+            "fingerprint",
+            "created_at",
+        ),
     )
