@@ -57,6 +57,7 @@ By leveraging Keep Providers, users are able to deeply integrate Keep with the t
 - [ilert](/providers/documentation/ilert-provider)
 - [Incident.io](/providers/documentation/incidentio-provider)
 - [Incident Manager](/providers/documentation/incidentmanager-provider)
+- [ITOC360](/providers/documentation/itoc360-provider)
 - [Jira On-Prem](/providers/documentation/jira-on-prem-provider)
 - [Jira Cloud](/providers/documentation/jira-provider)
 - [Kafka](/providers/documentation/kafka-provider)

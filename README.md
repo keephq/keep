@@ -613,6 +613,14 @@
           </a>
       </td>
   </tr>
+  <tr>
+      <td align="center" width="150">
+          <a href="https://docs.keephq.dev/providers/documentation/itoc360-provider" target="_blank">
+              <img width="40" src="keep-ui/public/icons/itoc360-icon.png" alt="ITOC360"/><br/>
+              ITOC360
+          </a>
+      </td>
+  </tr>
 </table>
 
 ### Ticketing Tools
