@@ -105,14 +105,17 @@ class ThresholdCondition(BaseCondition):
         return self._apply_threshold(compare_value, compare_to)
 
     def _is_percentage(self, a):
-        if isinstance(a, int) or isinstance(a, float):
+        if not isinstance(a, str):
             return False
 
         if not a.endswith("%"):
             return False
-        a = a.strip("%")
-        # 0.1 is ok and 99.9 is ok
-        if float(a) < 0 or float(a) > 100:
+        a = a[:-1]
+        try:
+            value = float(a)
+        except ValueError:
+            return False
+        if value < 0:
             return False
         return True
 
