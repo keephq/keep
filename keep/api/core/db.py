@@ -63,6 +63,7 @@ from keep.api.models.ai_external import (
     ExternalAIConfigAndMetadataDto,
 )
 from keep.api.models.alert import AlertStatus
+from keep.api.models.alert_audit_groups import build_groups_filter
 from keep.api.models.db.action import Action
 from keep.api.models.db.ai_external import *  # pylint: disable=unused-wildcard-import
 from keep.api.models.db.alert import *  # pylint: disable=unused-wildcard-import
@@ -1276,6 +1277,31 @@ def add_audit(
     return audit
 
 
+def _audit_classifying_columns(
+    action_type: ActionType, enrichments: dict, is_dedup_enrichment=False
+) -> tuple[Optional[str], Optional[bool]]:
+    """The AlertAudit.status / AlertAudit.is_dedup values for audit rows
+    written by the enrichment paths: status-bearing actions carry the new
+    status in the enrichments, validated against AlertStatus (invalid
+    values become NULL); is_dedup applies only to "alert enriched" rows
+    (every other action keeps the column NULL)."""
+    audit_status = (
+        alert_audit_status(enrichments.get("status"))
+        if action_type
+        in (
+            ActionType.MANUAL_STATUS_CHANGE,
+            ActionType.API_STATUS_CHANGE,
+            ActionType.MANUAL_RESOLVE,
+            ActionType.API_AUTOMATIC_RESOLVE,
+        )
+        else None
+    )
+    audit_is_dedup = (
+        is_dedup_enrichment if action_type == ActionType.GENERIC_ENRICH else None
+    )
+    return audit_status, audit_is_dedup
+
+
 def _enrich_entity(
     session,
     tenant_id,
@@ -1286,6 +1312,7 @@ def _enrich_entity(
     action_description: str,
     force=False,
     audit_enabled=True,
+    is_dedup_enrichment=False,
 ):
     """
     Enrich an alert with the provided enrichments.
@@ -1296,8 +1323,15 @@ def _enrich_entity(
         fingerprint (str): The alert fingerprint to filter the alert enrichments by.
         enrichments (dict): The enrichments to add to the alert.
         force (bool): Whether to force the enrichment to be updated. This is used to dispose enrichments if necessary.
+        audit_enabled (bool): Whether to write an audit row for this enrichment.
+        is_dedup_enrichment (bool): True only when the caller is the
+            deduplication path, so the "alert enriched" audit row is
+            classified as a deduplication event on the timeline.
     """
     enrichment = get_enrichment_with_session(session, tenant_id, fingerprint)
+    audit_status, audit_is_dedup = _audit_classifying_columns(
+        action_type, enrichments, is_dedup_enrichment
+    )
     if enrichment:
         # if force - override exisitng enrichments. being used to dispose enrichments if necessary
         if force:
@@ -1320,6 +1354,8 @@ def _enrich_entity(
                 user_id=action_callee,
                 action=action_type.value,
                 description=action_description,
+                status=audit_status,
+                is_dedup=audit_is_dedup,
             )
             session.add(audit)
         session.commit()
@@ -1342,6 +1378,8 @@ def _enrich_entity(
                     user_id=action_callee,
                     action=action_type.value,
                     description=action_description,
+                    status=audit_status,
+                    is_dedup=audit_is_dedup,
                 )
                 session.add(audit)
             session.commit()
@@ -1401,6 +1439,12 @@ def batch_enrich(
         # Prepare bulk operations
         to_create = []
         audit_entries = []
+        # same audit classification as _enrich_entity (is_dedup_enrichment
+        # stays False: the batch path has no dedup caller), so status
+        # changes land in the timeline groups the same way
+        audit_status, audit_is_dedup = _audit_classifying_columns(
+            action_type, enrichments
+        )
 
         for fingerprint in fingerprints:
             existing = existing_enrichments.get(fingerprint)
@@ -1423,6 +1467,8 @@ def batch_enrich(
                         user_id=action_callee,
                         action=action_type.value,
                         description=action_description,
+                        status=audit_status,
+                        is_dedup=audit_is_dedup,
                     )
                 )
 
@@ -1467,6 +1513,7 @@ def enrich_entity(
     session=None,
     force=False,
     audit_enabled=True,
+    is_dedup_enrichment=False,
 ):
     with existed_or_new_session(session) as session:
         return _enrich_entity(
@@ -1479,6 +1526,7 @@ def enrich_entity(
             action_description,
             force=force,
             audit_enabled=audit_enabled,
+            is_dedup_enrichment=is_dedup_enrichment,
         )
 
 
@@ -3746,7 +3794,10 @@ def is_alert_assigned_to_incident(
 
 
 def get_alert_audit(
-    tenant_id: str, fingerprint: str | list[str], limit: int = 50
+    tenant_id: str,
+    fingerprint: str | list[str],
+    limit: int = 50,
+    groups: list[str] | None = None,
 ) -> List[AlertAudit]:
     """
     Get the alert audit for the given fingerprint(s).
@@ -3755,6 +3806,9 @@ def get_alert_audit(
         tenant_id (str): the tenant_id to filter the alert audit by
         fingerprint (str | list[str]): the fingerprint(s) to filter the alert audit by
         limit (int, optional): the maximum number of alert audits to return. Defaults to 50.
+        groups (list[str], optional): filter by these timeline group ids
+            (keep.api.models.alert_audit_groups, applied to the
+            single-fingerprint query only, before the limit). Defaults to None (no filter).
 
     Returns:
         List[AlertAudit]: the alert audit for the given fingerprint(s)
@@ -3775,8 +3829,10 @@ def get_alert_audit(
                 .where(AlertAudit.tenant_id == tenant_id)
                 .where(AlertAudit.fingerprint == fingerprint)
                 .order_by(desc(AlertAudit.timestamp))
-                .limit(limit)
             )
+            if groups:
+                query = query.where(build_groups_filter(groups))
+            query = query.limit(limit)
 
         # Execute the query and fetch all results
         result = session.execute(query).scalars().all()

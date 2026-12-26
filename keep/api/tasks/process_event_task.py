@@ -43,7 +43,7 @@ from keep.api.core.metrics import (
 )
 from keep.api.models.action_type import ActionType
 from keep.api.models.alert import AlertDto, AlertStatus
-from keep.api.models.db.alert import Alert, AlertAudit, AlertRaw
+from keep.api.models.db.alert import Alert, AlertAudit, AlertRaw, alert_audit_status
 from keep.api.models.db.incident import IncidentStatus
 from keep.api.models.incident import IncidentDto
 from keep.api.tasks.notification_cache import get_notification_cache
@@ -160,7 +160,6 @@ def __save_to_db(
                 audit = AlertAudit(
                     tenant_id=tenant_id,
                     fingerprint=event.fingerprint,
-                    status=event.status,
                     action=ActionType.DEDUPLICATED.value,
                     user_id="system",
                     description="Alert was deduplicated",
@@ -168,6 +167,9 @@ def __save_to_db(
                 session.add(audit)
 
                 __validate_last_received(event)
+                # the "alert enriched" row the deduplication path writes is
+                # marked with is_dedup so the timeline can tell dedup events
+                # from ordinary enrichments
                 enrichments_bl.enrich_entity(
                     event.fingerprint,
                     enrichments={"lastReceived": event.lastReceived},
@@ -175,6 +177,7 @@ def __save_to_db(
                     action_type=ActionType.GENERIC_ENRICH,
                     action_callee="system",
                     action_description="Alert lastReceived enriched on deduplication",
+                    is_dedup_enrichment=True,
                 )
 
         enriched_formatted_events = []
@@ -271,6 +274,7 @@ def __save_to_db(
                 audit = AlertAudit(
                     tenant_id=tenant_id,
                     fingerprint=formatted_event.fingerprint,
+                    status=alert_audit_status(formatted_event.status),
                     action=(
                         ActionType.AUTOMATIC_RESOLVE.value
                         if formatted_event.status == AlertStatus.RESOLVED.value

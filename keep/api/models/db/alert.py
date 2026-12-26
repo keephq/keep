@@ -9,6 +9,7 @@ from sqlalchemy_utils import UUIDType
 from sqlmodel import JSON, TEXT, Column, Field, Index, Relationship, SQLModel
 
 from keep.api.core.config import config
+from keep.api.models.alert import AlertStatus
 from keep.api.models.db.helpers import DATETIME_COLUMN_TYPE, NULL_FOR_DELETED_AT
 from keep.api.models.db.incident import Incident
 from keep.api.models.db.tenant import Tenant
@@ -320,7 +321,14 @@ class AlertAudit(SQLModel, table=True):
     # what
     action: str = Field(nullable=False)
     description: str = Field(sa_column=Column(TEXT))
-    
+    # the alert status after the event, for status-bearing actions (triggered,
+    # resolve and status-change events); None for other events and for rows
+    # written before the column existed
+    status: str | None = Field(default=None)
+    # True only for "alert enriched" rows written by deduplication, False for
+    # the other "alert enriched" rows written by the enrichment paths
+    # (_enrich_entity and batch_enrich), None for all other rows
+    is_dedup: bool | None = Field(default=None)
     mentions: list["CommentMention"] = Relationship(
         back_populates="alert_audit",
         sa_relationship_kwargs={"lazy": "selectin"}
@@ -332,6 +340,22 @@ class AlertAudit(SQLModel, table=True):
         Index("ix_alert_audit_tenant_id_fingerprint", "tenant_id", "fingerprint"),
         Index("ix_alert_audit_timestamp", "timestamp"),
     )
+
+
+def alert_audit_status(status) -> str | None:
+    """The alert status to store in AlertAudit.status, or None when the
+    value is not a valid AlertStatus. Used by the status-bearing audit
+    write paths (process_event_task, _enrich_entity and batch_enrich);
+    all other audit rows keep the column NULL. Accepts the enum member
+    or its value, so both the DTO field and raw enrichment dicts can be
+    passed as-is.
+    """
+    if status is None:
+        return None
+    try:
+        return AlertStatus(status).value
+    except ValueError:
+        return None
 
 
 class CommentMention(SQLModel, table=True):

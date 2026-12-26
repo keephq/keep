@@ -1,10 +1,18 @@
-import { Fragment } from "react";
+import { Fragment, useMemo } from "react";
 import { Dialog, Transition } from "@headlessui/react";
 import { AlertDto } from "@/entities/alerts/model";
 import { Button, Title, Divider } from "@tremor/react";
 import { IoMdClose } from "react-icons/io";
 import { AlertTimeline } from "./alert-timeline";
+import { AlertTimelineFilter } from "./alert-timeline-filter";
 import { useAlerts } from "@/entities/alerts/model/useAlerts";
+import {
+  DEFAULT_ENABLED_GROUPS,
+  TIMELINE_LIMIT,
+  enabledGroupIds,
+  EnabledGroups,
+} from "../lib/timeline-groups";
+import { useLocalStorage } from "@/utils/hooks/useLocalStorage";
 import { TopologyMap } from "@/app/(keep)/topology/ui/map";
 import { TopologySearchProvider } from "@/app/(keep)/topology/TopologySearchContext";
 import {
@@ -49,11 +57,37 @@ export const AlertSidebar = ({
   setIsIncidentSelectorOpen,
 }: AlertSidebarProps) => {
   const { useAlertAudit } = useAlerts();
+  // The filter state lives here so it survives timeline re-renders. The
+  // timeline body itself re-inits through an inner key (see AlertTimeline)
+  // when the number of audit events changes, so the header with the filter
+  // menu is never remounted while the menu is open.
+  const [timelineGroups, setTimelineGroups] = useLocalStorage<EnabledGroups>(
+    "timeline-groups",
+    DEFAULT_ENABLED_GROUPS
+  );
+  // The backend classifies audit events into the groups and applies the
+  // filter in SQL before the limit, so the client only sends the enabled
+  // group ids. With no group enabled the request is skipped entirely
+  // (null SWR key) and the timeline shows its empty state.
+  const auditQuery = useMemo(() => {
+    const groups = enabledGroupIds(timelineGroups);
+    if (!groups.length) {
+      return null;
+    }
+    return new URLSearchParams({
+      groups: groups.join(","),
+      limit: String(TIMELINE_LIMIT),
+    }).toString();
+  }, [timelineGroups]);
   const {
     data: auditData,
     isLoading,
     mutate,
-  } = useAlertAudit(alert?.fingerprint ?? "");
+  } = useAlertAudit(
+    alert?.fingerprint ?? "",
+    { revalidateOnFocus: false },
+    auditQuery
+  );
 
   const { data: providers } = useProviders();
   const providerName =
@@ -226,11 +260,13 @@ export const AlertSidebar = ({
                   )}
                 {config?.ALERT_SIDEBAR_FIELDS?.includes("timeline") && (
                   <AlertTimeline
-                    key={auditData ? auditData.length : 1}
                     alert={alert}
                     auditData={auditData || []}
                     isLoading={isLoading}
                     onRefresh={handleRefresh}
+                    groups={timelineGroups}
+                    onGroupsChange={setTimelineGroups}
+                    onReset={() => setTimelineGroups(DEFAULT_ENABLED_GROUPS)}
                   />
                 )}
                 {config?.ALERT_SIDEBAR_FIELDS?.includes("relatedServices") && (
