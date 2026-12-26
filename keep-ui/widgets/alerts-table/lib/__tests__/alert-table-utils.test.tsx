@@ -1,6 +1,11 @@
 import { useState } from "react";
 import { render, renderHook, screen, fireEvent } from "@testing-library/react";
-import { ColumnDef, flexRender } from "@tanstack/react-table";
+import {
+  ColumnDef,
+  createTable,
+  flexRender,
+  getCoreRowModel,
+} from "@tanstack/react-table";
 import { AlertDto } from "@/entities/alerts/model";
 import { useAlertTableCols } from "../alert-table-utils";
 import { useLocalStorage } from "@/utils/hooks/useLocalStorage";
@@ -271,5 +276,68 @@ describe("useAlertTableCols column formats", () => {
     );
 
     expect(screen.getByText(ISO_STRING)).toBeTruthy();
+  });
+});
+
+describe("useAlertTableCols generated columns with dotted label keys", () => {
+  const alertWithDottedLabel = {
+    id: "alert-1",
+    fingerprint: "fp-1",
+    labels: {
+      "app.kubernetes.io/name": "cards-view",
+      severity: "critical",
+    },
+  } as unknown as AlertDto;
+
+  const alertWithoutDottedLabel = {
+    id: "alert-2",
+    fingerprint: "fp-2",
+    labels: {
+      severity: "warning",
+    },
+  } as unknown as AlertDto;
+
+  const buildTable = (columns: ColumnDef<AlertDto>[]) =>
+    createTable({
+      data: [alertWithDottedLabel, alertWithoutDottedLabel],
+      columns,
+      getCoreRowModel: getCoreRowModel(),
+      state: {},
+      onStateChange: () => {},
+      renderFallbackValue: null,
+    });
+
+  it("resolves values and grouping for a label key that contains dots", () => {
+    const { result } = renderHook(() =>
+      useAlertTableCols({
+        presetName: "feed",
+        additionalColsToGenerate: [
+          "labels.app.kubernetes.io/name",
+          "labels.severity",
+        ],
+      })
+    );
+
+    const table = buildTable(result.current);
+    const [rowWithLabel, rowWithoutLabel] = table.getRowModel().rows;
+
+    expect(rowWithLabel.getValue("labels.app.kubernetes.io/name")).toBe(
+      "cards-view"
+    );
+    expect(rowWithoutLabel.getValue("labels.app.kubernetes.io/name")).toBe(
+      undefined
+    );
+
+    // row.getGroupingValue delegates to the column's getGroupingValue option
+    expect(rowWithLabel.getGroupingValue("labels.app.kubernetes.io/name")).toBe(
+      "cards-view"
+    );
+    expect(
+      rowWithoutLabel.getGroupingValue("labels.app.kubernetes.io/name")
+    ).toBe(undefined);
+
+    // A regular label key keeps resolving through the normal nested path
+    expect(rowWithLabel.getValue("labels.severity")).toBe("critical");
+    expect(rowWithoutLabel.getValue("labels.severity")).toBe("warning");
   });
 });

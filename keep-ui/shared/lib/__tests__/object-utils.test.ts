@@ -93,9 +93,68 @@ describe("object-utils", () => {
           "key.with.dots": "dotted value"
         }
       };
-      // Direct access to properties with dots in their names
-      expect(getNestedValue(obj, "special.key")).toBe(undefined); // Will try to get obj.special.key which doesn't exist
-      expect(getNestedValue(obj, "nested.key.with.dots")).toBe(undefined); // Same issue
+      // When the path fails as a nested path, the rest of it is tried as one
+      // dotted property name
+      expect(getNestedValue(obj, "special.key")).toBe("special value");
+      expect(getNestedValue(obj, "nested.key.with.dots")).toBe("dotted value");
+    });
+
+    it("should resolve alert label keys that contain dots", () => {
+      // Typical alert shape: a Kubernetes recommended label key has dots
+      const alert = {
+        labels: {
+          "app.kubernetes.io/name": "cards-view",
+          severity: "critical",
+        },
+      };
+
+      expect(getNestedValue(alert, "labels.app.kubernetes.io/name")).toBe(
+        "cards-view"
+      );
+      // Regular keys still resolve through the normal path
+      expect(getNestedValue(alert, "labels.severity")).toBe("critical");
+    });
+
+    it("should prefer the nested path when both interpretations exist", () => {
+      const obj = { a: { b: "nested" }, "a.b": "flat" };
+
+      expect(getNestedValue(obj, "a.b")).toBe("nested");
+    });
+
+    it("should return undefined for a missing dotted key", () => {
+      const obj = { labels: { severity: "critical" } };
+
+      expect(getNestedValue(obj, "labels.app.kubernetes.io/name")).toBe(
+        undefined
+      );
+    });
+
+    it("should return falsy values through the dotted key fallback", () => {
+      const obj = {
+        "a.b": 0,
+        "c.d": "",
+        "e.f": false,
+        "g.h": null,
+      };
+
+      expect(getNestedValue(obj, "a.b")).toBe(0);
+      expect(getNestedValue(obj, "c.d")).toBe("");
+      expect(getNestedValue(obj, "e.f")).toBe(false);
+      expect(getNestedValue(obj, "g.h")).toBe(null);
+    });
+
+    it("should resolve a top-level dotted property name", () => {
+      const obj = { "app.kubernetes.io/name": "frontend" };
+
+      expect(getNestedValue(obj, "app.kubernetes.io/name")).toBe("frontend");
+    });
+
+    it("should not reach a dotted name nested under another dotted name", () => {
+      // The fallback is tried once at the level where the path fails, so
+      // "a.b.c" is not resolved as obj["a.b"].c
+      const obj = { "a.b": { c: 1 } };
+
+      expect(getNestedValue(obj, "a.b.c")).toBe(undefined);
     });
     
     it("should handle non-ASCII property names", () => {
