@@ -30,6 +30,17 @@ Keep supports both Grafana's legacy alerting system and the newer Unified Alerti
 If you're using Grafana 8.x or earlier, or have explicitly enabled legacy alerting in newer versions, make sure to configure Keep accordingly using the legacy alerting configuration.
 </Note>
 
+### Webhook delivery order
+
+Keep stores the Unified Alerting webhook's string fields `startsAt` and `endsAt` as
+`grafanaStartsAt` and `grafanaEndsAt`. The `lastReceived` field still records receipt time.
+
+For the same provider instance and fingerprint, Keep ignores notifications with an
+earlier start than the current alert. Once an alert resolves, a firing with the same
+start cannot reopen it. A later start can open a new episode. Both start times must
+include a time zone and be parseable. Otherwise Keep uses the existing delivery order.
+When alert auditing is enabled, skipped stale notifications appear in the audit history.
+
 ## Connecting with the Provider
 
 To connect to Grafana, you need to create an API Token:
