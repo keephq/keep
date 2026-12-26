@@ -1543,7 +1543,7 @@ def test_unlinked_alert_excluded_from_incident_cel_queries(
         add_alerts_to_incident(
             SINGLE_TENANT_UUID, resolved_incident, [fingerprint], session=db_session
         )
-        assert matching_count() == 1
+        assert matching_count() == 0
 
 
 @pytest.mark.parametrize(
@@ -1644,8 +1644,9 @@ async def test_search_no_incidents_scenario_1(
 @pytest.mark.parametrize(
     "cel_query, n_alerts",
     [
-        ("incident.id==null", 1),
-        ("incident.id!=null", 0),
+        ("incident.id==null", 0),
+        ("incident.id!=null", 1),
+        ("(incident.id==null || incident.status!='firing')", 1),
     ],
 )
 @pytest.mark.asyncio
@@ -1654,10 +1655,9 @@ async def test_search_no_incidents_scenario_2(
 ):
     """
     Feature: Search incidents linked to Alerts
-    Scenario: This second scenario shows the simple behavior,
-            One alert linked to one incident, once this is resolved
-            the filter will show 1 alert if it is == null, (without incidents alive)
-            In the same way, != null will show 0 incidents.
+    Scenario: This second scenario shows an alert linked to a resolved incident:
+            incident.id is non-null (matching alert.incident DTO), while
+            filtering for no firing incident can use incident.status!='firing'.
     """
     #GIVEN Two incidents with ResolveON All
     incident_bl = IncidentBl(
@@ -1707,6 +1707,74 @@ async def test_search_no_incidents_scenario_2(
     #THEN I should get only the alerts followig the CEL exp
     assert len(result_query["results"]) == n_alerts
     assert result_query["count"] == n_alerts
+
+
+def test_search_alerts_incident_cel_matches_all_statuses(create_alert, db_session):
+    """
+    Regression test for #6996: CEL incident.* fields on /alerts/query must
+    match incidents in any status (not only firing), consistent with alert.incident DTO.
+    """
+    now = datetime.datetime.utcnow()
+    create_alert("fp-unlinked", AlertStatus.FIRING, now)
+    create_alert("fp-firing", AlertStatus.FIRING, now)
+    create_alert("fp-ack", AlertStatus.FIRING, now)
+    create_alert("fp-resolved", AlertStatus.FIRING, now)
+    create_alert("fp-mixed", AlertStatus.FIRING, now)
+
+    firing_inc = create_incident_from_dict(
+        SINGLE_TENANT_UUID,
+        {"user_generated_name": "Firing inc", "status": "firing"},
+        session=db_session,
+    )
+    ack_inc = create_incident_from_dict(
+        SINGLE_TENANT_UUID,
+        {"user_generated_name": "Ack inc", "status": "acknowledged"},
+        session=db_session,
+    )
+    resolved_inc = create_incident_from_dict(
+        SINGLE_TENANT_UUID,
+        {"user_generated_name": "Resolved inc", "status": "resolved"},
+        session=db_session,
+    )
+
+    add_alerts_to_incident(
+        SINGLE_TENANT_UUID, firing_inc, ["fp-firing", "fp-mixed"], session=db_session
+    )
+    add_alerts_to_incident(
+        SINGLE_TENANT_UUID, ack_inc, ["fp-ack"], session=db_session
+    )
+    add_alerts_to_incident(
+        SINGLE_TENANT_UUID,
+        resolved_inc,
+        ["fp-resolved", "fp-mixed"],
+        session=db_session,
+    )
+
+    auth = AuthenticatedEntity(tenant_id=SINGLE_TENANT_UUID, email="test")
+    db_session.expire_all()
+
+    def run_cel(cel_expr: str) -> set[str]:
+        res = query_alerts(
+            request=MagicMock(),
+            query=QueryDto(cel=cel_expr),
+            bg_tasks=MagicMock(),
+            authenticated_entity=auth,
+        )
+        assert len(res["results"]) == res["count"]
+        return {r.fingerprint for r in res["results"]}
+
+    assert run_cel("incident.id == null") == {"fp-unlinked"}
+    assert run_cel("incident.id != null") == {
+        "fp-firing",
+        "fp-ack",
+        "fp-resolved",
+        "fp-mixed",
+    }
+    assert run_cel(f"incident.id == '{ack_inc.id}'") == {"fp-ack"}
+    assert run_cel(f"incident.id == '{resolved_inc.id}'") == {"fp-resolved", "fp-mixed"}
+    assert run_cel("incident.status == 'acknowledged'") == {"fp-ack"}
+    assert run_cel("incident.status == 'resolved'") == {"fp-resolved", "fp-mixed"}
+    assert run_cel("incident.status == 'firing'") == {"fp-firing", "fp-mixed"}
 
 @pytest.mark.parametrize(
     "cel_query, n_alerts",

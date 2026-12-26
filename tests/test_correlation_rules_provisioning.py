@@ -1,14 +1,8 @@
-"""Tests for keep.api.bl.correlation_rules_provisioning.provision_correlation_rules_from_env.
-
-Mirrors tests/test_mapping_rules_provisioning.py by using the real in-memory SQLite
-`db_session` fixture from tests/conftest.py rather than patching DB helpers, and
-drives the provisioner through the KEEP_CORRELATION_RULES env var (a JSON array of
-specs matching the POST /rules schema), the same way deduplication rules are
-provisioned from env.
-"""
+"""Test YAML directory provisioning with the real database fixtures."""
 
 import json
 from concurrent.futures import ThreadPoolExecutor
+from datetime import date
 from threading import Barrier
 from unittest.mock import Mock
 
@@ -19,15 +13,19 @@ from sqlmodel import Session, SQLModel, create_engine, select
 
 import keep.api.core.db as db
 from keep.api.bl.correlation_rules_provisioning import (
+    CORRELATION_RULE_SOURCE_FILES,
+    KEEP_CORRELATIONS_DIRECTORY_ENV_VAR,
+    MAX_RULE_INTEGER,
     provision_correlation_rules_from_env,
 )
 from keep.api.core.dependencies import SINGLE_TENANT_UUID
 from keep.api.models.db.alert import Alert
-from keep.api.models.db.rule import Rule, RuleProvisioningConflict
+from keep.api.models.db.rule import Rule
 from keep.api.models.db.tenant import Tenant
+from keep.functions import cyaml
 from tests.fixtures.client import client, setup_api_key, test_app  # noqa: F401
 
-ENV_VAR = "KEEP_CORRELATION_RULES"
+ENV_VAR = KEEP_CORRELATIONS_DIRECTORY_ENV_VAR
 
 
 def _spec(name, cel_query='severity == "critical"', **overrides):
@@ -46,8 +44,20 @@ def _spec(name, cel_query='severity == "critical"', **overrides):
     return spec
 
 
-def _set_env(monkeypatch, *specs):
-    monkeypatch.setenv(ENV_VAR, json.dumps(list(specs)))
+@pytest.fixture
+def rules_dir(monkeypatch, tmp_path):
+    directory = tmp_path / "correlation-rules"
+    directory.mkdir()
+    monkeypatch.setenv(ENV_VAR, str(directory))
+    return directory
+
+
+def _write_rules(directory, *specs):
+    files = {directory / f"{index}.yaml": spec for index, spec in enumerate(specs)}
+    for old in set(directory.glob("*.yaml")) - files.keys():
+        old.unlink()
+    for path, spec in files.items():
+        path.write_text(cyaml.dump(spec), encoding="utf-8")
 
 
 def _provisioned_rules():
@@ -64,9 +74,9 @@ def _all_rules():
         ).all()
 
 
-def test_creates_new_rule(monkeypatch, db_session):
-    """Empty DB + one spec in env -> rule created and marked provisioned."""
-    _set_env(monkeypatch, _spec("critical-alerts-correlation"))
+def test_creates_new_rule(rules_dir, db_session):
+    """Empty DB + one YAML file -> rule created and marked provisioned."""
+    _write_rules(rules_dir, _spec("critical-alerts-correlation"))
     db.write_tenant_config(SINGLE_TENANT_UUID, {"existing_setting": True})
 
     provision_correlation_rules_from_env(SINGLE_TENANT_UUID)
@@ -78,6 +88,7 @@ def test_creates_new_rule(monkeypatch, db_session):
     assert db.get_tenant_config(SINGLE_TENANT_UUID) == {
         "existing_setting": True,
         db.CORRELATION_RULE_OWNERSHIP: {rule.name: str(rule.id)},
+        CORRELATION_RULE_SOURCE_FILES: {"0.yaml": str(rule.id)},
     }
     assert rule.definition_cel == 'severity == "critical"'
     assert rule.definition == {
@@ -88,8 +99,8 @@ def test_creates_new_rule(monkeypatch, db_session):
     assert rule.created_by == "system"
 
 
-def test_provisions_multiple_rules(monkeypatch, db_session):
-    _set_env(monkeypatch, _spec("rule-a"), _spec("rule-b"))
+def test_provisions_multiple_rules(rules_dir, db_session):
+    _write_rules(rules_dir, _spec("rule-a"), _spec("rule-b"))
 
     provision_correlation_rules_from_env(SINGLE_TENANT_UUID)
 
@@ -97,9 +108,9 @@ def test_provisions_multiple_rules(monkeypatch, db_session):
     assert names == ["rule-a", "rule-b"]
 
 
-def test_is_idempotent(monkeypatch, db_session):
+def test_is_idempotent(rules_dir, db_session):
     """Running provisioning twice does not create duplicates."""
-    _set_env(monkeypatch, _spec("rule-a"), _spec("rule-b"))
+    _write_rules(rules_dir, _spec("rule-a"), _spec("rule-b"))
 
     provision_correlation_rules_from_env(SINGLE_TENANT_UUID)
     first_ids = sorted(str(rule.id) for rule in _provisioned_rules())
@@ -111,10 +122,10 @@ def test_is_idempotent(monkeypatch, db_session):
     assert first_ids == second_ids
 
 
-def test_updates_existing_provisioned_rule(monkeypatch, db_session):
-    """A previously-provisioned rule gets its content refreshed from the env, id preserved."""
-    _set_env(
-        monkeypatch,
+def test_updates_existing_provisioned_rule(rules_dir, db_session):
+    """A previously-provisioned rule gets its content refreshed from its file, id preserved."""
+    _write_rules(
+        rules_dir,
         _spec("rule-a", timeframeInSeconds=600, groupDescription="Original"),
     )
     provision_correlation_rules_from_env(SINGLE_TENANT_UUID)
@@ -128,9 +139,9 @@ def test_updates_existing_provisioned_rule(monkeypatch, db_session):
         session.add(rule)
         session.commit()
 
-    # Re-provision with the env value -> timeframe reset to 600
-    _set_env(
-        monkeypatch, _spec("rule-a", timeframeInSeconds=600, groupDescription="Updated")
+    # Re-provision from the file -> timeframe reset to 600
+    _write_rules(
+        rules_dir, _spec("rule-a", timeframeInSeconds=600, groupDescription="Updated")
     )
     provision_correlation_rules_from_env(SINGLE_TENANT_UUID)
 
@@ -141,8 +152,8 @@ def test_updates_existing_provisioned_rule(monkeypatch, db_session):
     assert refreshed[0].group_description == "Updated"
 
 
-def test_reconciles_rule_renamed_and_deleted_by_legacy_api(monkeypatch, db_session):
-    _set_env(monkeypatch, _spec("managed"))
+def test_reconciles_rule_renamed_and_deleted_by_legacy_api(rules_dir, db_session):
+    _write_rules(rules_dir, _spec("managed"))
     provision_correlation_rules_from_env(SINGLE_TENANT_UUID)
     original = _provisioned_rules()[0]
 
@@ -162,12 +173,14 @@ def test_reconciles_rule_renamed_and_deleted_by_legacy_api(monkeypatch, db_sessi
     assert restored.created_by == original.created_by
 
 
-def test_duplicate_name_rolls_back_full_reconciliation(monkeypatch, db_session):
-    _set_env(monkeypatch, _spec("managed"))
+def test_conflicting_file_does_not_block_updates_or_retirement(rules_dir, db_session):
+    _write_rules(rules_dir, _spec("managed"))
+    removed = rules_dir / "removed.yml"
+    removed.write_text(cyaml.dump(_spec("removed")), encoding="utf-8")
     provision_correlation_rules_from_env(SINGLE_TENANT_UUID)
-    original_config = db.get_tenant_config(SINGLE_TENANT_UUID)
+    initial_ids = {row.name: row.id for row in _provisioned_rules()}
 
-    for _ in range(2):
+    duplicate_ids = {
         db.create_rule(
             tenant_id=SINGLE_TENANT_UUID,
             name="duplicate",
@@ -176,24 +189,31 @@ def test_duplicate_name_rolls_back_full_reconciliation(monkeypatch, db_session):
             definition={"sql": "N/A", "params": {}},
             definition_cel='severity == "critical"',
             created_by="operator",
-        )
+        ).id
+        for _ in range(2)
+    }
 
-    _set_env(
-        monkeypatch,
+    removed.unlink()
+    _write_rules(
+        rules_dir,
         _spec("managed", timeframeInSeconds=1200),
         _spec("duplicate", adoptExisting=True),
     )
-    with pytest.raises(RuleProvisioningConflict, match="Conflicting active rules"):
-        provision_correlation_rules_from_env(SINGLE_TENANT_UUID)
+    provision_correlation_rules_from_env(SINGLE_TENANT_UUID)
 
     (managed,) = _provisioned_rules()
-    assert managed.timeframe == 600
-    assert db.get_tenant_config(SINGLE_TENANT_UUID) == original_config
-    assert len(_all_rules()) == 3
+    assert managed.id == initial_ids["managed"]
+    assert managed.timeframe == 1200
+    rules = {row.id: row for row in _all_rules()}
+    assert rules[initial_ids["removed"]].is_deleted
+    assert {
+        row.id for row in rules.values() if row.name == "duplicate"
+    } == duplicate_ids
+    assert all(not rules[rule_id].is_deleted for rule_id in duplicate_ids)
 
 
-def test_startup_logs_name_conflicts_and_rejects_malformed_manifests(
-    monkeypatch, db_session
+def test_startup_keeps_rules_if_directory_cannot_be_read(
+    monkeypatch, db_session, rules_dir
 ):
     from keep.api import config as startup
 
@@ -209,23 +229,27 @@ def test_startup_logs_name_conflicts_and_rejects_malformed_manifests(
     ):
         monkeypatch.setattr(target, name, Mock())
 
-    _set_env(monkeypatch, _spec("duplicate"), _spec("DUPLICATE"))
+    _write_rules(rules_dir, _spec("existing"))
     startup.provision_resources()
+    (existing_rule,) = _provisioned_rules()
+    original_config = db.get_tenant_config(SINGLE_TENANT_UUID)
+
+    monkeypatch.setenv(ENV_VAR, str(rules_dir / "missing"))
+    startup.provision_resources()
+
     log_error.assert_called_once()
-    assert "Duplicate rule name" in str(log_error.call_args.args[1])
-    assert not _all_rules()
-
-    _set_env(monkeypatch, _spec("invalid", cel_query="("))
-    with pytest.raises(ValueError, match="invalid or unsupported CEL"):
-        startup.provision_resources()
+    assert "Cannot read correlation rules directory" in str(log_error.call_args.args[1])
+    (stored_rule,) = _all_rules()
+    assert stored_rule.model_dump() == existing_rule.model_dump()
+    assert db.get_tenant_config(SINGLE_TENANT_UUID) == original_config
 
 
-def test_deprovisions_rule_removed_from_env(monkeypatch, db_session):
-    _set_env(monkeypatch, _spec("rule-a"), _spec("rule-b"))
+def test_deprovisions_rule_after_file_removal(rules_dir, db_session):
+    _write_rules(rules_dir, _spec("rule-a"), _spec("rule-b"))
     provision_correlation_rules_from_env(SINGLE_TENANT_UUID)
     assert len(_provisioned_rules()) == 2
 
-    _set_env(monkeypatch, _spec("rule-a"))
+    _write_rules(rules_dir, _spec("rule-a"))
     provision_correlation_rules_from_env(SINGLE_TENANT_UUID)
 
     remaining = _provisioned_rules()
@@ -233,8 +257,8 @@ def test_deprovisions_rule_removed_from_env(monkeypatch, db_session):
     assert remaining[0].name == "rule-a"
 
 
-def test_unset_leaves_provisioned_rules_alone(monkeypatch, db_session):
-    _set_env(monkeypatch, _spec("rule-a"), _spec("rule-b"))
+def test_unset_leaves_provisioned_rules_alone(monkeypatch, db_session, rules_dir):
+    _write_rules(rules_dir, _spec("rule-a"), _spec("rule-b"))
     provision_correlation_rules_from_env(SINGLE_TENANT_UUID)
     assert len(_provisioned_rules()) == 2
 
@@ -243,13 +267,14 @@ def test_unset_leaves_provisioned_rules_alone(monkeypatch, db_session):
 
     assert len(_provisioned_rules()) == 2
 
-    _set_env(monkeypatch)
+    monkeypatch.setenv(ENV_VAR, str(rules_dir))
+    _write_rules(rules_dir)
     provision_correlation_rules_from_env(SINGLE_TENANT_UUID)
 
     assert not _provisioned_rules()
 
 
-def test_leaves_ui_rules_untouched(monkeypatch, db_session):
+def test_leaves_ui_rules_untouched(rules_dir, db_session):
     """A UI-created rule (is_provisioned=False) is never deleted or modified."""
     ui_rule = db.create_rule(
         tenant_id=SINGLE_TENANT_UUID,
@@ -262,7 +287,7 @@ def test_leaves_ui_rules_untouched(monkeypatch, db_session):
     )
     ui_rule_id = ui_rule.id
 
-    _set_env(monkeypatch, _spec("provisioned-rule"))
+    _write_rules(rules_dir, _spec("provisioned-rule"))
     provision_correlation_rules_from_env(SINGLE_TENANT_UUID)
 
     all_rules = _all_rules()
@@ -272,36 +297,7 @@ def test_leaves_ui_rules_untouched(monkeypatch, db_session):
     assert ui.timeframe == 300
 
 
-@pytest.mark.parametrize(
-    "invalid",
-    [
-        _spec("broken", cel_query="severity == "),
-        _spec("broken", cel_query='name.matches("^example")'),
-        _spec("broken", threshold=0),
-        _spec("broken", threshold=True),
-        _spec("broken", groupingCriteria=[1]),
-        _spec("broken", multiLevel=True),
-        {"ruleNmae": "broken"},
-        _spec("VALID"),
-    ],
-)
-def test_invalid_manifest_preserves_all_existing_rules(
-    monkeypatch, db_session, invalid
-):
-    _set_env(monkeypatch, _spec("existing"))
-    provision_correlation_rules_from_env(SINGLE_TENANT_UUID)
-    original_id = _provisioned_rules()[0].id
-
-    _set_env(monkeypatch, _spec("valid"), invalid)
-    with pytest.raises(ValueError):
-        provision_correlation_rules_from_env(SINGLE_TENANT_UUID)
-
-    assert [(rule.name, rule.id) for rule in _provisioned_rules()] == [
-        ("existing", original_id)
-    ]
-
-
-def test_adopts_an_existing_rule_only_when_requested(monkeypatch, db_session):
+def test_adopts_an_existing_rule_only_when_requested(rules_dir, db_session):
     ui_rule = db.create_rule(
         tenant_id=SINGLE_TENANT_UUID,
         name="ui-rule",
@@ -312,24 +308,27 @@ def test_adopts_an_existing_rule_only_when_requested(monkeypatch, db_session):
         created_by="operator",
     )
 
-    _set_env(monkeypatch, _spec("also-valid"), _spec("ui-rule"))
-    with pytest.raises(ValueError, match="adoptExisting"):
-        provision_correlation_rules_from_env(SINGLE_TENANT_UUID)
-    assert [rule.id for rule in _all_rules()] == [ui_rule.id]
-    assert not db.get_managed_correlation_rule_ids(SINGLE_TENANT_UUID)
-
-    _set_env(monkeypatch, _spec("ui-rule", adoptExisting=True, groupDescription="New"))
+    _write_rules(rules_dir, _spec("also-valid"), _spec("ui-rule"))
     provision_correlation_rules_from_env(SINGLE_TENANT_UUID)
-    adopted = _provisioned_rules()[0]
+    assert [rule.name for rule in _provisioned_rules()] == ["also-valid"]
+    assert {rule.id for rule in _all_rules() if rule.name == "ui-rule"} == {ui_rule.id}
+
+    _write_rules(
+        rules_dir,
+        _spec("also-valid"),
+        _spec("ui-rule", adoptExisting=True, groupDescription="New"),
+    )
+    provision_correlation_rules_from_env(SINGLE_TENANT_UUID)
+    adopted = next(rule for rule in _provisioned_rules() if rule.name == "ui-rule")
     assert adopted.id == ui_rule.id
     assert adopted.group_description == "New"
 
 
 @pytest.mark.parametrize("test_app", ["NO_AUTH"], indirect=True)
-def test_rules_api_respects_managed_ownership(client, db_session, monkeypatch):
+def test_rules_api_respects_managed_ownership(client, db_session, rules_dir):
     setup_api_key(db_session, "test-rule-key")
     client.headers["x-api-key"] = "test-rule-key"
-    _set_env(monkeypatch, _spec("managed"))
+    _write_rules(rules_dir, _spec("managed"))
     provision_correlation_rules_from_env(SINGLE_TENANT_UUID)
     managed_id = _provisioned_rules()[0].id
 
@@ -363,7 +362,7 @@ def test_rules_api_respects_managed_ownership(client, db_session, monkeypatch):
     assert [rule.name for rule in db.get_rules(SINGLE_TENANT_UUID)] == ["managed"]
 
 
-def test_concurrent_startup_creates_one_rule(monkeypatch, tmp_path):
+def test_concurrent_startup_creates_one_rule(monkeypatch, tmp_path, rules_dir):
     engine = create_engine(f"sqlite:///{tmp_path / 'keep.sqlite'}")
     monkeypatch.setattr(db, "engine", engine)
     SQLModel.metadata.create_all(engine)
@@ -371,7 +370,7 @@ def test_concurrent_startup_creates_one_rule(monkeypatch, tmp_path):
         session.add(Tenant(id=SINGLE_TENANT_UUID, name="Test tenant"))
         session.commit()
 
-    _set_env(monkeypatch, _spec("shared"))
+    _write_rules(rules_dir, _spec("shared"))
     ready = Barrier(2)
 
     def start():
@@ -514,19 +513,6 @@ def test_mysql_lock_release_failure_preserves_write_outcome(db_session, caplog, 
     )
 
 
-def test_reads_from_json_file_path(monkeypatch, tmp_path, db_session):
-    """KEEP_CORRELATION_RULES pointing at a .json file is loaded from disk."""
-    path = tmp_path / "correlation_rules.json"
-    path.write_text(json.dumps([_spec("from-file-rule")]))
-    monkeypatch.setenv(ENV_VAR, str(path))
-
-    provision_correlation_rules_from_env(SINGLE_TENANT_UUID)
-
-    rules = _provisioned_rules()
-    assert len(rules) == 1
-    assert rules[0].name == "from-file-rule"
-
-
 def test_noop_when_env_unset_and_no_provisioned_rules(monkeypatch, db_session):
     monkeypatch.delenv(ENV_VAR, raising=False)
     assert len(_all_rules()) == 0
@@ -534,3 +520,154 @@ def test_noop_when_env_unset_and_no_provisioned_rules(monkeypatch, db_session):
     provision_correlation_rules_from_env(SINGLE_TENANT_UUID)
 
     assert len(_all_rules()) == 0
+
+
+@pytest.mark.parametrize(
+    "invalid",
+    [
+        "ruleName: [",
+        'threshold: !!int ""',
+        "threshold: !!timestamp bad",
+        cyaml.dump(_spec("broken", threshold=0)) + "threshold: 3\n",
+        cyaml.dump(_spec("broken", threshold=0)),
+        cyaml.dump(_spec("broken", threshold=MAX_RULE_INTEGER + 1)),
+        cyaml.dump(_spec("broken", timeframeInSeconds=MAX_RULE_INTEGER + 1)),
+        cyaml.dump(_spec(True)),
+        cyaml.dump(_spec("broken", threshold=True)),
+        cyaml.dump(_spec("broken", cel_query="severity == ")),
+        cyaml.dump(_spec("broken", cel_query='name.matches("^example")')),
+        cyaml.dump(_spec("broken", groupingCriteria=[1])),
+        cyaml.dump(_spec("broken", multiLevel=True)),
+        cyaml.dump({"ruleNmae": "broken"}),
+        cyaml.dump([_spec("broken")]),
+        cyaml.dump(
+            _spec(
+                "broken",
+                sqlQuery={"sql": "date = :date", "params": {"date": date(2026, 1, 1)}},
+            )
+        ),
+    ],
+    ids=[
+        "invalid-yaml",
+        "invalid-integer-tag",
+        "invalid-timestamp-tag",
+        "duplicate-yaml-key",
+        "invalid-threshold",
+        "threshold-out-of-range",
+        "timeframe-out-of-range",
+        "boolean-rule-name",
+        "boolean-threshold",
+        "invalid-cel",
+        "unsupported-cel",
+        "invalid-grouping",
+        "missing-multi-level-property",
+        "missing-rule-name",
+        "multiple-rules",
+        "non-json-sql-param",
+    ],
+)
+def test_directory_skips_bad_file_but_updates_and_retires_other_rules(
+    rules_dir, db_session, invalid
+):
+    broken = rules_dir / "broken.yaml"
+    changed = rules_dir / "changed.yml"
+    removed = rules_dir / "removed.yaml"
+    broken.write_text(cyaml.dump(_spec("broken")))
+    changed.write_text(cyaml.dump(_spec("changed")))
+    removed.write_text(cyaml.dump(_spec("removed")))
+    (rules_dir / "ignored.json").write_text(json.dumps(_spec("ignored")))
+    provision_correlation_rules_from_env(SINGLE_TENANT_UUID)
+    before = {rule.name: rule for rule in _provisioned_rules()}
+    assert set(before) == {"broken", "changed", "removed"}
+
+    broken.write_text(invalid)
+    changed.write_text(cyaml.dump(_spec("changed", groupDescription="Updated")))
+    provision_correlation_rules_from_env(SINGLE_TENANT_UUID)
+    after_edit = {rule.name: rule for rule in _provisioned_rules()}
+    assert after_edit["broken"].model_dump() == before["broken"].model_dump()
+    assert after_edit["changed"].id == before["changed"].id
+    assert after_edit["changed"].group_description == "Updated"
+
+    removed.unlink()
+    provision_correlation_rules_from_env(SINGLE_TENANT_UUID)
+    after_removal = {rule.name: rule for rule in _all_rules()}
+    assert after_removal["removed"].id == before["removed"].id
+    assert after_removal["removed"].is_deleted
+    for name in ("broken", "changed"):
+        assert after_removal[name].model_dump() == after_edit[name].model_dump()
+    assert {rule.name for rule in _provisioned_rules()} == {
+        "broken",
+        "changed",
+    }
+
+
+def test_directory_skips_duplicate_rule_names(rules_dir, db_session):
+    _write_rules(rules_dir, _spec("duplicate"), _spec("DUPLICATE"), _spec("valid"))
+    provision_correlation_rules_from_env(SINGLE_TENANT_UUID)
+
+    assert [rule.name for rule in _provisioned_rules()] == ["valid"]
+
+
+def test_directory_allows_yaml_merge_override(rules_dir, db_session):
+    (rules_dir / "merged.yaml").write_text(
+        cyaml.dump(_spec("merged")).replace(
+            "sqlQuery:\n",
+            'sqlQuery:\n  <<: {sql: "fallback"}\n',
+        ),
+        encoding="utf-8",
+    )
+    provision_correlation_rules_from_env(SINGLE_TENANT_UUID)
+
+    (rule,) = _provisioned_rules()
+    assert rule.definition["sql"] == "severity = :severity"
+
+
+def test_invalid_bound_file_keeps_ownership_when_another_file_claims_its_rule(
+    rules_dir, db_session
+):
+    path = rules_dir / "original.yaml"
+    path.write_text(cyaml.dump(_spec("original")), encoding="utf-8")
+    provision_correlation_rules_from_env(SINGLE_TENANT_UUID)
+    (original,) = _provisioned_rules()
+    original_configuration = db.get_tenant_config(SINGLE_TENANT_UUID)
+
+    path.write_text(cyaml.dump(_spec("renamed")), encoding="utf-8")
+    (rules_dir / "competing.yml").write_text(
+        cyaml.dump(_spec("original", groupDescription="Wrong file")), encoding="utf-8"
+    )
+    provision_correlation_rules_from_env(SINGLE_TENANT_UUID)
+
+    (preserved,) = _provisioned_rules()
+    assert preserved.model_dump() == original.model_dump()
+    assert db.get_tenant_config(SINGLE_TENANT_UUID) == original_configuration
+
+
+def test_database_rejection_keeps_existing_rule_and_updates_sibling(
+    rules_dir, db_session
+):
+    _write_rules(rules_dir, _spec("rejected"), _spec("sibling"))
+    provision_correlation_rules_from_env(SINGLE_TENANT_UUID)
+    initial = {rule.name: rule for rule in _provisioned_rules()}
+
+    db_session.execute(
+        sa.text(
+            """
+            CREATE TRIGGER reject_rule_update BEFORE UPDATE ON rule
+            WHEN NEW.name = 'rejected' AND NEW.group_description = 'Rejected'
+            BEGIN SELECT RAISE(ABORT, 'rule update rejected'); END
+            """
+        )
+    )
+    db_session.commit()
+
+    _write_rules(
+        rules_dir,
+        _spec("rejected", groupDescription="Rejected"),
+        _spec("sibling", groupDescription="Updated"),
+    )
+    provision_correlation_rules_from_env(SINGLE_TENANT_UUID)
+
+    updated = {rule.name: rule for rule in _provisioned_rules()}
+    assert updated["rejected"].model_dump() == initial["rejected"].model_dump()
+    assert updated["sibling"].id == initial["sibling"].id
+    assert updated["sibling"].group_description == "Updated"

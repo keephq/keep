@@ -39,9 +39,10 @@ class OidcIdentityManager(BaseIdentityManager):
             )
             raise Exception(f"Missing environment variables: {', '.join(missing_vars)}")
 
-        # Remove any trailing slash from issuer
-        if self.oidc_issuer.endswith("/"):
-            self.oidc_issuer = self.oidc_issuer[:-1]
+        # Preserve the issuer exactly as configured — the JWT ``iss`` claim
+        # must match the value published in the discovery document, including
+        # any trailing slash.  Trailing slashes are normalised only when
+        # building the discovery URL (see oidc_authverifier._discover_jwks_uri).
 
         self.logger.info(
             "OIDC Identity Manager initialized for SSO authentication only"
@@ -126,11 +127,6 @@ class OidcIdentityManager(BaseIdentityManager):
         """Create a role in the OIDC provider - disabled"""
         self.logger.info("create_role called but management functions are disabled")
         return ""
-
-    def get_roles(self) -> list[Role]:
-        """Get all roles from the OIDC provider - disabled"""
-        self.logger.info("get_roles called but management functions are disabled")
-        return []
 
     def delete_role(self, role_id: str) -> None:
         """Delete a role from the OIDC provider - disabled"""

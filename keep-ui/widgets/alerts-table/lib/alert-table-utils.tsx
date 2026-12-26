@@ -33,6 +33,7 @@ import { useConfig } from "@/utils/hooks/useConfig";
 import {
   TableIndeterminateCheckbox,
   TableSeverityCell,
+  Tooltip,
   UISeverity,
 } from "@/shared/ui";
 import { DynamicImageProviderIcon, Link } from "@/components/ui";
@@ -202,6 +203,11 @@ interface GenerateAlertTableColsArg {
   presetNoisy?: boolean;
   MenuComponent?: (alert: AlertDto) => React.ReactNode;
   extraColumns?: AccessorKeyColumnDef<AlertDto, boolean | undefined>[];
+  // Server-side column configuration for backend presets. When provided,
+  // these win over the local storage values of the same settings.
+  columnTimeFormats?: Record<string, TimeFormatOption>;
+  columnListFormats?: Record<string, ListFormatOption>;
+  columnRenameMapping?: ColumnRenameMapping;
 }
 
 export const useAlertTableCols = (
@@ -218,26 +224,36 @@ export const useAlertTableCols = (
     presetNoisy = false,
     MenuComponent,
     extraColumns = [],
+    columnTimeFormats,
+    columnListFormats,
+    columnRenameMapping,
   }: GenerateAlertTableColsArg = { presetName: "feed" }
 ) => {
   const [expandedToggles, setExpandedToggles] = useState<RowSelectionState>({});
   const [rowStyle] = useAlertRowStyle();
-  const [columnTimeFormats] = useLocalStorage<Record<string, TimeFormatOption>>(
-    `column-time-formats-${presetName}`,
-    {}
-  );
+  const [storedColumnTimeFormats] = useLocalStorage<
+    Record<string, TimeFormatOption>
+  >(`column-time-formats-${presetName}`, {});
   const { data: providersData } = useProviders();
   const { isRowExpanded } = useExpandedRows(presetName);
-  const [columnListFormats, setColumnListFormats] = useLocalStorage<
+  const [storedColumnListFormats, setStoredColumnListFormats] = useLocalStorage<
     Record<string, ListFormatOption>
   >(`column-list-formats-${presetName}`, {});
   const { data: configData } = useConfig();
   // check if noisy alerts are enabled
   const noisyAlertsEnabled = configData?.NOISY_ALERTS_ENABLED;
-  const [columnRenameMapping] = useLocalStorage<ColumnRenameMapping>(
+  const [storedColumnRenameMapping] = useLocalStorage<ColumnRenameMapping>(
     `column-rename-mapping-${presetName}`,
     {}
   );
+  // Explicitly passed settings (e.g. the server-side config of a preset group)
+  // win; an explicitly empty object is respected too.
+  const effectiveColumnTimeFormats =
+    columnTimeFormats ?? storedColumnTimeFormats;
+  const effectiveColumnListFormats =
+    columnListFormats ?? storedColumnListFormats;
+  const effectiveColumnRenameMapping =
+    columnRenameMapping ?? storedColumnRenameMapping;
   const { severityMapping: severityMappingConfig } = useSeverityMapping();
 
   // flexRender treats a function passed as `cell` as a React component, so a new
@@ -288,7 +304,11 @@ export const useAlertTableCols = (
       (row) => getNestedValue(row, colName),
       {
         id: colName,
-        header: getColumnDisplayName(colName, colName, columnRenameMapping),
+        header: getColumnDisplayName(
+          colName,
+          colName,
+          effectiveColumnRenameMapping
+        ),
         minSize: 100,
         enableGrouping: true,
         getGroupingValue: (row) => {
@@ -332,7 +352,7 @@ export const useAlertTableCols = (
             const isoString = date.toISOString();
             // Get the format from column format settings or use default
             const formatOption =
-              columnTimeFormats[context.column.id] || "timeago";
+              effectiveColumnTimeFormats[context.column.id] || "timeago";
             return (
               <span title={isoString}>
                 {formatDateTime(date, formatOption)}
@@ -368,7 +388,7 @@ export const useAlertTableCols = (
 
           let isList = isListColumn(context.column);
           let listFormatOption =
-            columnListFormats[context.column.id] || "badges";
+            effectiveColumnListFormats[context.column.id] || "badges";
           if (isList) {
             // Type check and convert value to the expected type for formatList
             if (typeof value === "string") {
@@ -520,13 +540,22 @@ export const useAlertTableCols = (
       enableResizing: false,
       cell: (context) => (
         <div className="flex items-center justify-center">
-          <Icon
-            icon={getStatusIcon(context.getValue(), context.row.original.isNoisy)}
-            size="sm"
-            color={getStatusColor(context.getValue())}
-            className="!p-0 h-32px w-32px"
-            tooltip={context.getValue()}
-          />
+          <Tooltip
+            asChild
+            content={context.getValue()}
+            className="z-[100]"
+            showArrow={false}
+          >
+            <Icon
+              icon={getStatusIcon(
+                context.getValue(),
+                context.row.original.isNoisy
+              )}
+              size="sm"
+              color={getStatusColor(context.getValue())}
+              className="!p-0 h-32px w-32px"
+            />
+          </Tooltip>
         </div>
       ),
       meta: {
@@ -578,7 +607,11 @@ export const useAlertTableCols = (
     // Name column butted up against source
     columnHelper.accessor("name", {
       id: "name",
-      header: getColumnDisplayName("name", "Name", columnRenameMapping),
+      header: getColumnDisplayName(
+        "name",
+        "Name",
+        effectiveColumnRenameMapping
+      ),
       enableGrouping: true,
       enableResizing: true,
       getGroupingValue: (row) => row.name,
@@ -615,7 +648,7 @@ export const useAlertTableCols = (
       header: getColumnDisplayName(
         "description",
         "Description",
-        columnRenameMapping
+        effectiveColumnRenameMapping
       ),
       enableGrouping: true,
       // Increase default minSize to give description more space
@@ -658,7 +691,7 @@ export const useAlertTableCols = (
       header: getColumnDisplayName(
         "lastReceived",
         "Last Received",
-        columnRenameMapping
+        effectiveColumnRenameMapping
       ),
       filterFn: isDateWithinRange,
       minSize: 80,
@@ -669,7 +702,8 @@ export const useAlertTableCols = (
         const isoString = date.toISOString();
 
         // Get the format from column format settings or use default
-        const formatOption = columnTimeFormats[context.column.id] || "timeago";
+        const formatOption =
+          effectiveColumnTimeFormats[context.column.id] || "timeago";
 
         return (
           <span title={isoString}>{formatDateTime(date, formatOption)}</span>
@@ -678,7 +712,11 @@ export const useAlertTableCols = (
     }),
     columnHelper.accessor("assignee", {
       id: "assignee",
-      header: getColumnDisplayName("assignee", "Assignee", columnRenameMapping),
+      header: getColumnDisplayName(
+        "assignee",
+        "Assignee",
+        effectiveColumnRenameMapping
+      ),
       enableGrouping: true,
       getGroupingValue: (row) => row.assignee,
       minSize: 100,
