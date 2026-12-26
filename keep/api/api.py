@@ -32,7 +32,7 @@ from keep.api.core.db import dispose_session
 from keep.api.core.dependencies import SINGLE_TENANT_UUID
 from keep.api.core.limiter import limiter
 from keep.api.logging import CONFIG as logging_config
-from keep.api.middlewares import LoggingMiddleware
+from keep.api.middlewares import LoggingMiddleware, TraceIDMiddleware
 from keep.api.routes import (
     actions,
     ai,
@@ -364,6 +364,7 @@ def get_app(
             should_group_status_codes=False,
         ).instrument(app=app, metric_namespace="keep")
 
+    app.add_middleware(TraceIDMiddleware)
     if config("KEEP_OTEL_ENABLED", default="true", cast=bool):
         keep.api.observability.setup(app)
 
