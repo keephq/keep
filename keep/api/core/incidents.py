@@ -142,7 +142,17 @@ incident_field_configurations = [
 
 properties_metadata = PropertiesMetadata(incident_field_configurations)
 
-incident_enrichment = aliased(AlertEnrichment, name="incidentenrichment")
+# CEL mappings refer to this SQL alias by name. Create a fresh ORM alias for
+# every query: a module-level aliased() is shared by FastAPI worker threads,
+# and SQLAlchemy 2.0.36 can race while populating that alias and emit the
+# base table name "alertenrichment" in the JOIN ON clause.
+INCIDENT_ENRICHMENT_ALIAS_NAME = "incidentenrichment"
+
+
+def _incident_enrichment_alias():
+    return aliased(AlertEnrichment, name=INCIDENT_ENRICHMENT_ALIAS_NAME)
+
+
 static_facets = [
     FacetDto(
         id="1e7b1d6e-1c2b-4f8e-9f8e-1c2b4f8e9f8e",
@@ -233,6 +243,7 @@ def __build_base_incident_query(
             False,
         )
 
+    incident_enrichment = _incident_enrichment_alias()
     sql_query = select(*select_args).select_from(Incident)
 
     if fetch_alerts or force_fetch_alerts:
@@ -305,6 +316,7 @@ def __build_base_incident_query(
         "query": sql_query,
         "involved_fields": involved_fields,
         "fetch_alerts": fetch_alerts,
+        "incident_enrichment": incident_enrichment,
     }
 
 
@@ -426,9 +438,11 @@ def __build_last_incidents_query(
     built_query_result = __build_base_incident_query(
         tenant_id=tenant_id,
         cel=cel,
-        select_args=[Incident, incident_enrichment],
+        select_args=[Incident],
     )
-    sql_query = built_query_result["query"]
+    sql_query = built_query_result["query"].add_columns(
+        built_query_result["incident_enrichment"]
+    )
     fetch_alerts = built_query_result["fetch_alerts"]
     sql_query = sql_query.order_by(text(sort_by_exp))
 
@@ -536,7 +550,7 @@ def get_last_incidents_by_cel(
         for row in all_records:
             dict_row = row._asdict()
             incident = dict_row.get("Incident")
-            enrichment = dict_row.get("incidentenrichment")
+            enrichment = dict_row.get(INCIDENT_ENRICHMENT_ALIAS_NAME)
 
             if enrichment:
                 incident.set_enrichments(enrichment.enrichments)
