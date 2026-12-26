@@ -116,6 +116,11 @@ class TestFormatIncident:
         id3 = ServicenowProvider._get_incident_id("INC0010002")
         assert id1 != id3
 
+    def test_incident_id_is_str(self):
+        """Test that _get_incident_id returns a str as declared."""
+        incident_id = ServicenowProvider._get_incident_id("INC0010001")
+        assert isinstance(incident_id, str)
+
 
 class TestGetIncidents:
     """Tests for _get_incidents method."""
