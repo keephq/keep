@@ -481,3 +481,78 @@ class TestPullTopologyFields:
         assert "owned_by.name" in fields
         assert "manufacturer.name" in fields
         assert "owned_by.namemanufacturer.name" not in fields
+
+
+def _ok_roles_response(payload):
+    response = MagicMock()
+    response.ok = True
+    response.status_code = 200
+    response.raise_for_status.return_value = None
+    response.json.return_value = payload
+    response.text = json.dumps(payload)
+    return response
+
+
+class TestValidateScopes:
+    """Regression tests for ServiceNow role parsing in validate_scopes."""
+
+    def test_user_with_itil_role(self, servicenow_provider):
+        response = _ok_roles_response({"result": [{"name": "itil"}]})
+
+        with patch("requests.get", return_value=response):
+            scopes = servicenow_provider.validate_scopes()
+
+        assert scopes == {"itil": True}
+
+    def test_user_without_itil_role(self, servicenow_provider):
+        response = _ok_roles_response({"result": [{"name": "admin"}]})
+
+        with patch("requests.get", return_value=response):
+            scopes = servicenow_provider.validate_scopes()
+
+        assert scopes == {"itil": "This user does not have the ITIL role"}
+
+    def test_empty_result_list(self, servicenow_provider):
+        response = _ok_roles_response({"result": []})
+
+        with patch("requests.get", return_value=response):
+            scopes = servicenow_provider.validate_scopes()
+
+        assert scopes == {"itil": "This user does not have the ITIL role"}
+
+    @pytest.mark.parametrize(
+        "payload",
+        [
+            {},
+            {"error": {"message": "User is unauthorized", "detail": "ACL"}},
+            {"result": None},
+            {"result": {"name": "itil"}},
+            ["itil"],
+        ],
+    )
+    def test_malformed_success_payload_does_not_crash(
+        self, servicenow_provider, payload
+    ):
+        response = _ok_roles_response(payload)
+
+        with patch("requests.get", return_value=response):
+            scopes = servicenow_provider.validate_scopes()
+
+        assert scopes == {"itil": "This user does not have the ITIL role"}
+
+    def test_skips_non_dict_role_entries(self, servicenow_provider):
+        response = _ok_roles_response(
+            {"result": ["itil", None, {"name": "itil"}, {"role": "admin"}]}
+        )
+
+        with patch("requests.get", return_value=response):
+            scopes = servicenow_provider.validate_scopes()
+
+        assert scopes == {"itil": True}
+
+    def test_skip_scope_validation_env(self, servicenow_provider, monkeypatch):
+        monkeypatch.setenv("KEEP_SERVICENOW_PROVIDER_SKIP_SCOPE_VALIDATION", "true")
+
+        scopes = servicenow_provider.validate_scopes()
+
+        assert scopes == {"itil": True}
