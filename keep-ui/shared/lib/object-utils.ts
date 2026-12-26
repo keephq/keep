@@ -2,9 +2,13 @@
  * USAGE NOTE:
  * These utility functions for working with nested objects have some important behavioral differences:
  * 
- * - getNestedValue: Can access array elements using numeric indices (e.g., 'users.0.name')
+ * - getNestedValue: Can access array elements using numeric indices (e.g., 'users.0.name'). When a
+ *   path segment cannot be resolved, the rest of the path is tried as one property name (e.g.,
+ *   'labels.app.kubernetes.io/name' resolves the label key "app.kubernetes.io/name"). The fallback
+ *   is tried once, at the level where the path fails, so a dotted name nested under another dotted
+ *   name is not reachable
  * - buildNestedObject: Creates objects with numeric string keys, NOT arrays (e.g., 'users.0.name' produces { users: { "0": { name: value } } })
- * - Neither function can handle property names that contain dots
+ * - buildNestedObject cannot handle property names that contain dots
  * 
  * Be aware of these differences when using these functions together.
  */
@@ -18,6 +22,9 @@
  * @example
  * // Access array element
  * getNestedValue({ users: ["Alice", "Bob"] }, "users.1") // Returns "Bob"
+ * @example
+ * // Access a property whose name contains dots (for example an alert label key)
+ * getNestedValue({ labels: { "app.kubernetes.io/name": "my-app" } }, "labels.app.kubernetes.io/name") // Returns "my-app"
  */
 export function getNestedValue(obj: any, path?: string | null): any {
   // Handle edge cases with nullish coalescing
@@ -28,13 +35,20 @@ export function getNestedValue(obj: any, path?: string | null): any {
   const keys = path.split('.');
   let value: any = obj;
   
-  for (const key of keys) {
-    // Use optional chaining pattern
-    if (value && typeof value === "object" && key in value) {
-      value = value[key as keyof typeof value];
-    } else {
-      return undefined;
+  for (let index = 0; index < keys.length; index++) {
+    // Normal path resolution first, so existing paths keep resolving as before
+    if (value && typeof value === "object" && keys[index] in value) {
+      value = value[keys[index] as keyof typeof value];
+      continue;
     }
+    // A property name can contain dots (for example the alert label key
+    // app.kubernetes.io/name), so the rest of the path is also tried as a
+    // single property name.
+    const rest = keys.slice(index).join(".");
+    if (value && typeof value === "object" && rest in value) {
+      return value[rest];
+    }
+    return undefined;
   }
   
   return value;
