@@ -5,9 +5,11 @@ import csv
 import logging
 import argparse
 
-from keep.api.core.db import get_session_sync
+from opentelemetry import trace
 from keep.api.models.alert import AlertDto
 from keep.api.tasks.process_event_task import __handle_formatted_events
+
+tracer = trace.get_tracer(__name__)
 
 
 # configure logging
@@ -38,7 +40,6 @@ def count_alerts_for_tenants(csv_file):
 
 def shoot_tenants_alerts(file, tenant_id):
     new_tenant_id = "keep"
-    session = get_session_sync()
     with open(file, 'r') as file:
         reader = csv.reader(file)
         file.seek(0)
@@ -52,17 +53,15 @@ def shoot_tenants_alerts(file, tenant_id):
                 __handle_formatted_events(
                     new_tenant_id,
                     provider_type=row[2],
-                    session=session,
                     raw_events=raw_event,
                     formatted_events=[alert],
+                    tracer=tracer,
                     timestamp_forced=alert.lastReceived
                 )
-    session.close()
 
 
 def shoot_tenants_alerts_from_json(file):
     new_tenant_id = "keep"
-    session = get_session_sync()
     with open(file, 'r') as file:
         dict = json.load(file)
         for row in dict:
@@ -76,12 +75,11 @@ def shoot_tenants_alerts_from_json(file):
             __handle_formatted_events(
                 new_tenant_id,
                 provider_type=row['provider_type'],
-                session=session,
                 raw_events=raw_event,
                 formatted_events=[alert],
+                tracer=tracer,
                 timestamp_forced=alert.lastReceived
             )
-    session.close()
 
 
 if __name__ == "__main__":
