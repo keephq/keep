@@ -6,7 +6,10 @@ import pydantic
 from keep.api.models.db.topology import TopologyServiceInDto
 from keep.contextmanager.contextmanager import ContextManager
 from keep.providers.base.base_provider import BaseTopologyProvider
-from keep.providers.cilium_provider.secure_channel import build_cilium_channel
+from keep.providers.cilium_provider.secure_channel import (
+    build_cilium_channel,
+    iter_cilium_flows,
+)
 from keep.providers.models.provider_config import ProviderConfig
 from keep.validation.fields import NoSchemeUrl
 
@@ -127,150 +130,134 @@ class CiliumProvider(BaseTopologyProvider):
         from google.protobuf import any_pb2, field_mask_pb2, timestamp_pb2, wrappers_pb2  # noqa
         import keep.providers.cilium_provider.grpc.flow.flow_pb2  # noqa
         import keep.providers.cilium_provider.grpc.relay.relay_pb2  # noqa
-        from keep.providers.cilium_provider.grpc.observer_pb2 import (  # noqa
-            FlowFilter,
-            GetFlowsRequest,
-        )
         from keep.providers.cilium_provider.grpc.observer_pb2_grpc import (  # noqa
             ObserverStub,
         )
-
-        channel = build_cilium_channel(
-            self.authentication_config.cilium_base_endpoint,
-            use_tls=self.authentication_config.use_tls,
-            ca_certificate=self.authentication_config.ca_certificate,
-            client_certificate=self.authentication_config.client_certificate,
-            client_key=self.authentication_config.client_key,
-        )
-        stub = ObserverStub(channel)
-
-        # Create a request for the last 1000 flows
-        request = GetFlowsRequest(
-            number=1000, whitelist=[FlowFilter(source_pod={}, destination_pod={})]
-        )
-
-        # Query the API
-        responses = stub.GetFlows(request)
 
         # Process the responses
         service_map = defaultdict(lambda: {"dependencies": set(), "namespace": ""})
         # https://docs.cilium.io/en/stable/_api/v1/flow/README/#flow-FlowFilter
 
-        # get the responses as list
-        responses = list(responses)
-
         # Track applications and their services
         application_to_services = {}
         application_to_name = {}
 
-        for response in responses:
-            flow = response.flow
-            if not flow.source:
-                continue
-            # https://docs.cilium.io/en/stable/_api/v1/flow/README/#endpoint
-            if flow.source.pod_name and flow.destination.pod_name:
-                source = self._get_service_name(flow.source)
-                destination = self._get_service_name(flow.destination)
+        with build_cilium_channel(
+            self.authentication_config.cilium_base_endpoint,
+            use_tls=self.authentication_config.use_tls,
+            ca_certificate=self.authentication_config.ca_certificate,
+            client_certificate=self.authentication_config.client_certificate,
+            client_key=self.authentication_config.client_key,
+        ) as channel:
+            stub = ObserverStub(channel)
+            for response in iter_cilium_flows(stub, number=1000, logger=self.logger):
+                flow = response.flow
+                if not flow.source:
+                    continue
+                # https://docs.cilium.io/en/stable/_api/v1/flow/README/#endpoint
+                if flow.source.pod_name and flow.destination.pod_name:
+                    source = self._get_service_name(flow.source)
+                    destination = self._get_service_name(flow.destination)
 
-                source_namespace = flow.source.namespace
-                destination_namespace = flow.destination.namespace
+                    source_namespace = flow.source.namespace
+                    destination_namespace = flow.destination.namespace
 
-                node_labels = list(flow.node_labels)
+                    node_labels = list(flow.node_labels)
 
-                destination_port = flow.l4.TCP.destination_port
-                # source_port = flow.l4.TCP.source_port
+                    destination_port = flow.l4.TCP.destination_port
+                    # source_port = flow.l4.TCP.source_port
 
-                category = "http"
+                    category = "http"
 
-                if destination_port == 5432:
-                    category = "postgres"
+                    if destination_port == 5432:
+                        category = "postgres"
 
-                # Check for application label
-                try:
-                    application_label = [
-                        label
-                        for label in flow.source.labels
-                        if label.startswith("k8s:keepapp=")
-                    ]
-                    # If no application label, skip
-                    if not application_label:
-                        continue
-                    application_id = application_label[0].split("=")[1]
+                    # Check for application label
+                    try:
+                        application_label = [
+                            label
+                            for label in flow.source.labels
+                            if label.startswith("k8s:keepapp=")
+                        ]
+                        # If no application label, skip
+                        if not application_label:
+                            continue
+                        application_id = application_label[0].split("=")[1]
 
-                    # Store application name (using app ID as name for now)
-                    application_to_name[application_id] = application_id
+                        # Store application name (using app ID as name for now)
+                        application_to_name[application_id] = application_id
 
-                    # Add service to application
-                    if application_id not in application_to_services:
-                        application_to_services[application_id] = set()
-                    application_to_services[application_id].add(source)
-                except Exception:
-                    pass
+                        # Add service to application
+                        if application_id not in application_to_services:
+                            application_to_services[application_id] = set()
+                        application_to_services[application_id].add(source)
+                    except Exception:
+                        pass
 
-                service_map[source]["dependencies"].add(destination)
-                service_map[source]["namespace"] = source_namespace
-                service_map[source]["tags"] = list(flow.source.labels)
-                service_map[source]["tags"].append(flow.source.pod_name)
-                service_map[source]["tags"].append(flow.source.cluster_name)
-                service_map[source]["tags"] += node_labels
+                    service_map[source]["dependencies"].add(destination)
+                    service_map[source]["namespace"] = source_namespace
+                    service_map[source]["tags"] = list(flow.source.labels)
+                    service_map[source]["tags"].append(flow.source.pod_name)
+                    service_map[source]["tags"].append(flow.source.cluster_name)
+                    service_map[source]["tags"] += node_labels
 
-                if destination not in service_map:
-                    service_map[destination] = {
-                        "dependencies": set(),
-                        "namespace": destination_namespace or "internet",
-                    }
-                    service_map[destination]["dependencies"].add(source)
-                    service_map[destination]["tags"] = list(flow.destination.labels)
-                    service_map[destination]["category"] = category
-                else:
-                    service_map[destination]["dependencies"].add(source)
-                    service_map[destination]["tags"] = list(flow.destination.labels)
-            # if its outside the cluster
-            elif (
-                flow.destination
-                and flow.destination.labels
-                and "reserved:world" in flow.destination.labels
-            ):
-                source = self._get_service_name(flow.source)
-                destination = flow.IP.destination
-                source_namespace = flow.source.namespace
+                    if destination not in service_map:
+                        service_map[destination] = {
+                            "dependencies": set(),
+                            "namespace": destination_namespace or "internet",
+                        }
+                        service_map[destination]["dependencies"].add(source)
+                        service_map[destination]["tags"] = list(flow.destination.labels)
+                        service_map[destination]["category"] = category
+                    else:
+                        service_map[destination]["dependencies"].add(source)
+                        service_map[destination]["tags"] = list(flow.destination.labels)
+                # if its outside the cluster
+                elif (
+                    flow.destination
+                    and flow.destination.labels
+                    and "reserved:world" in flow.destination.labels
+                ):
+                    source = self._get_service_name(flow.source)
+                    destination = flow.IP.destination
+                    source_namespace = flow.source.namespace
 
-                node_labels = list(flow.node_labels)
+                    node_labels = list(flow.node_labels)
 
-                destination_port = flow.l4.TCP.destination_port
-                # source_port = flow.l4.TCP.source_port
+                    destination_port = flow.l4.TCP.destination_port
+                    # source_port = flow.l4.TCP.source_port
 
-                category = "http"
+                    category = "http"
 
-                if destination_port == 5432:
-                    category = "postgres"
+                    if destination_port == 5432:
+                        category = "postgres"
 
-                service_map[source]["dependencies"].add(destination)
-                service_map[source]["namespace"] = source_namespace
-                service_map[source]["tags"] = list(flow.source.labels)
-                service_map[source]["tags"].append(flow.source.pod_name)
-                service_map[source]["tags"].append(flow.source.cluster_name)
-                service_map[source]["tags"] += node_labels
+                    service_map[source]["dependencies"].add(destination)
+                    service_map[source]["namespace"] = source_namespace
+                    service_map[source]["tags"] = list(flow.source.labels)
+                    service_map[source]["tags"].append(flow.source.pod_name)
+                    service_map[source]["tags"].append(flow.source.cluster_name)
+                    service_map[source]["tags"] += node_labels
 
-                # Check if this source service belongs to any applications
-                for app_id, services in application_to_services.items():
-                    if source in services:
-                        self.logger.debug(
-                            f"Adding {destination} to application {app_id}"
-                        )
-                        application_to_services[app_id].add(destination)
+                    # Check if this source service belongs to any applications
+                    for app_id, services in application_to_services.items():
+                        if source in services:
+                            self.logger.debug(
+                                f"Adding {destination} to application {app_id}"
+                            )
+                            application_to_services[app_id].add(destination)
 
-                if destination not in service_map:
-                    service_map[destination] = {
-                        "dependencies": set(),
-                        "namespace": "internet",
-                    }  # destination_namespace is external
-                    service_map[destination]["dependencies"].add(source)
-                    service_map[destination]["tags"] = list(flow.destination.labels)
-                    service_map[destination]["category"] = category
-                else:
-                    service_map[destination]["dependencies"].add(source)
-                    service_map[destination]["tags"] = list(flow.destination.labels)
+                    if destination not in service_map:
+                        service_map[destination] = {
+                            "dependencies": set(),
+                            "namespace": "internet",
+                        }  # destination_namespace is external
+                        service_map[destination]["dependencies"].add(source)
+                        service_map[destination]["tags"] = list(flow.destination.labels)
+                        service_map[destination]["category"] = category
+                    else:
+                        service_map[destination]["dependencies"].add(source)
+                        service_map[destination]["tags"] = list(flow.destination.labels)
 
         # Convert to TopologyServiceInDto
         topology = []
