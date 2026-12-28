@@ -66,4 +66,15 @@ The table supports sorting by any column using the "sort" icon. This makes it ea
   <img height="10" src="/images/alert_table_table_sort.gif" />
 </Frame>
 
+### (9) Label colors
+You can color label values in the table with your own rules. Open the table settings (gear icon) and select the **Label colors** tab. Colors apply to `labels.<key>` columns you enable in the **Columns** tab. Cells without a matching rule render as before.
+
+- **Rules**: each rule targets one label key, such as `severity`. Keep applies the first rule whose key matches, so use the arrows to reorder rules.
+- **Mode**: **Values** maps exact values to colors, with an optional default color for other values. **Generated** derives a color from a hash of the value, so the same value always gets the same color. Different values can get similar colors.
+- **Badge style**: choose **Solid** or **Soft** badges.
+- **Apply** saves your changes. Leaving the tab without **Apply** discards them. **Reset** returns the form to the default settings. Select **Apply** to save them.
+- **Export JSON** and **Import JSON** let you copy rules to another browser or share them with teammates.
+
+Keep stores label color rules in your browser, so they are not shared with other users or browsers.
+
 ---
