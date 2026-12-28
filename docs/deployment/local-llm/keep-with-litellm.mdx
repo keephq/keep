@@ -58,6 +58,10 @@ This command will start the LiteLLM proxy in a Docker container, exposing it on 
   **backend**.
 </Note>
 
+  One-shot frontend actions such as **AI Summary** send their task instructions
+  followed by a short user turn for endpoints that reject system-only requests.
+  The model must support tool calling so Keep can apply the result.
+
 ## Additional Resources
 
 - [LiteLLM Documentation](https://docs.litellm.ai/)

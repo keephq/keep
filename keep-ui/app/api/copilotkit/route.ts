@@ -3,13 +3,14 @@ import {
   OpenAIAdapter,
   copilotRuntimeNextJSAppRouterEndpoint,
 } from "@copilotkit/runtime";
-import OpenAI, { OpenAIError } from "openai";
+import { OpenAIError } from "openai";
 import { NextRequest } from "next/server";
+import { CopilotOpenAI } from "./copilot-openai";
 
 export const POST = async (req: NextRequest) => {
   function initializeCopilotRuntime() {
     try {
-      const openai = new OpenAI({
+      const openai = new CopilotOpenAI({
         organization: process.env.OPEN_AI_ORGANIZATION_ID,
         apiKey: process.env.OPEN_AI_API_KEY,
       });
