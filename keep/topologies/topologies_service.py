@@ -112,6 +112,20 @@ def validate_non_manual_exists(
     return non_manual_exists
 
 
+def validate_services_belong_to_tenant(
+    service_ids: set[int], session: Session, tenant_id: str
+) -> None:
+    """Raise ServiceNotFoundException unless the tenant owns all the services."""
+    owned_count = (
+        session.query(TopologyService)
+        .filter(TopologyService.id.in_(service_ids))
+        .filter(TopologyService.tenant_id == tenant_id)
+        .count()
+    )
+    if owned_count != len(service_ids):
+        raise ServiceNotFoundException("Service not found")
+
+
 class TopologiesService:
     @staticmethod
     def get_topology_services(
@@ -439,9 +453,18 @@ class TopologiesService:
         ).first()
 
     @staticmethod
-    def get_dependency_by_id(_id: int, session: Session) -> TopologyServiceDependency:
+    def get_dependency_by_id(
+        _id: int, tenant_id: str, session: Session
+    ) -> Optional[TopologyServiceDependency]:
+        # A dependency has no tenant of its own, it belongs to its service's tenant
         return session.exec(
-            select(TopologyServiceDependency).where(TopologyServiceDependency.id == _id)
+            select(TopologyServiceDependency)
+            .join(
+                TopologyService,
+                TopologyServiceDependency.service_id == TopologyService.id,
+            )
+            .where(TopologyService.tenant_id == tenant_id)
+            .where(TopologyServiceDependency.id == _id)
         ).first()
 
     @staticmethod
@@ -577,6 +600,12 @@ class TopologiesService:
         enforce_manual: bool = True,
     ) -> TopologyServiceDependencyDto:
         try:
+            validate_services_belong_to_tenant(
+                service_ids={dependency.service_id, dependency.depends_on_service_id},
+                session=session,
+                tenant_id=tenant_id,
+            )
+
             # Enforcing is_manual on the service_id and depends_on_service_id
             if enforce_manual and validate_non_manual_exists(
                 service_ids=[dependency.service_id, dependency.depends_on_service_id],
@@ -607,6 +636,19 @@ class TopologiesService:
         """Creates multiple dependencies in a single transaction."""
 
         try:
+            validate_services_belong_to_tenant(
+                service_ids={
+                    service_id
+                    for dependency in dependencies
+                    for service_id in (
+                        dependency.service_id,
+                        dependency.depends_on_service_id,
+                    )
+                },
+                session=session,
+                tenant_id=tenant_id,
+            )
+
             db_dependencies = []
 
             for dependency in dependencies:
@@ -641,6 +683,20 @@ class TopologiesService:
         tenant_id: str,
     ) -> TopologyServiceDependencyDto:
         try:
+            db_dependency = TopologiesService.get_dependency_by_id(
+                _id=dependency.id, tenant_id=tenant_id, session=session
+            )
+            if db_dependency is None:
+                raise DependencyNotFoundException()
+
+            # Both services are optional, only the ones being set need checking
+            validate_services_belong_to_tenant(
+                service_ids={dependency.service_id, dependency.depends_on_service_id}
+                - {None},
+                session=session,
+                tenant_id=tenant_id,
+            )
+
             # Enforcing is_manual on the service_id and depends_on_service_id
             if validate_non_manual_exists(
                 service_ids=[dependency.service_id, dependency.depends_on_service_id],
@@ -649,24 +705,16 @@ class TopologiesService:
             ):
                 raise ServiceNotManualException()
 
-            db_dependency: TopologyServiceDependency = (
-                TopologiesService.get_dependency_by_id(
-                    _id=dependency.id, session=session
-                )
-            )
             service_dict = dependency.dict()
-            if db_dependency is None:
-                raise DependencyNotFoundException()
-            else:  # We update it.
-                for attr in service_dict:
-                    if (
-                        service_dict[attr] is not None
-                        and db_dependency.__getattribute__(attr) != service_dict[attr]
-                    ):
-                        db_dependency.__setattr__(attr, service_dict[attr])
-                session.commit()
-                session.refresh(db_dependency)
-                return TopologyServiceDependencyDto.from_orm(db_dependency)
+            for attr in service_dict:
+                if (
+                    service_dict[attr] is not None
+                    and db_dependency.__getattribute__(attr) != service_dict[attr]
+                ):
+                    db_dependency.__setattr__(attr, service_dict[attr])
+            session.commit()
+            session.refresh(db_dependency)
+            return TopologyServiceDependencyDto.from_orm(db_dependency)
         except Exception as e:
             session.rollback()
             logger.error(f"Error while updating the Dependency manually: {e}")
@@ -677,11 +725,12 @@ class TopologiesService:
     @staticmethod
     def delete_dependency(dependency_id: int, session: Session, tenant_id: str):
         try:
-            db_dependency: TopologyServiceDependency = (
-                TopologiesService.get_dependency_by_id(
-                    _id=dependency_id, session=session
-                )
+            db_dependency = TopologiesService.get_dependency_by_id(
+                _id=dependency_id, tenant_id=tenant_id, session=session
             )
+            if db_dependency is None:
+                raise DependencyNotFoundException()
+
             # Enforcing is_manual on the service_id and depends_on_service_id
             if validate_non_manual_exists(
                 service_ids=[
@@ -693,8 +742,6 @@ class TopologiesService:
             ):
                 raise ServiceNotManualException()
 
-            if db_dependency is None:
-                raise DependencyNotFoundException()
             session.delete(db_dependency)
             session.commit()
             return None
