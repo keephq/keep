@@ -98,11 +98,21 @@ export const useAlerts = () => {
     fingerprint: string,
     options: SWRConfiguration = {
       revalidateOnFocus: false,
-    }
+    },
+    query?: string | null
   ) => {
     return useSWR<AuditEvent[]>(
-      () =>
-        api.isReady() && fingerprint ? `/alerts/${fingerprint}/audit` : null,
+      () => {
+        // An explicit null query means "do not fetch" (for example when no
+        // timeline group is enabled): the SWR key stays null. An absent or
+        // empty query still fetches the unfiltered audit endpoint.
+        if (!api.isReady() || !fingerprint || query === null) {
+          return null;
+        }
+        return query
+          ? `/alerts/${fingerprint}/audit?${query}`
+          : `/alerts/${fingerprint}/audit`;
+      },
       (url) => api.get(url),
       options
     );

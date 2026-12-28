@@ -762,6 +762,7 @@ class EnrichmentsBl:
         dispose_on_new_alert=False,
         force=False,
         audit_enabled=True,
+        is_dedup_enrichment=False,
     ):
         """
         should_exist = False only in mapping where the alert is not yet in elastic
@@ -806,6 +807,7 @@ class EnrichmentsBl:
             session=self.db_session,
             force=force,
             audit_enabled=audit_enabled,
+            is_dedup_enrichment=is_dedup_enrichment,
         )
 
         self.logger.debug(

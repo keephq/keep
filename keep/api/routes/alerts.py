@@ -62,6 +62,7 @@ from keep.api.models.alert import (
     UnEnrichAlertRequestBody,
 )
 from keep.api.models.alert_audit import AlertAuditDto
+from keep.api.models.alert_audit_groups import parse_groups
 from keep.api.models.db.incident import IncidentStatus
 from keep.api.models.db.rule import ResolveOn
 from keep.api.models.facet import FacetOptionsQueryDto
@@ -1370,6 +1371,19 @@ def get_multiple_fingerprint_alert_audit(
 )
 def get_alert_audit(
     fingerprint: str,
+    groups: Optional[str] = Query(
+        None,
+        description=(
+            "Comma-separated timeline group ids to filter by, e.g. "
+            '"transitions,comments". Unknown ids are rejected with a 400.'
+        ),
+    ),
+    limit: int = Query(
+        50,
+        ge=1,
+        le=500,
+        description="Maximum number of audit events to return",
+    ),
     authenticated_entity: AuthenticatedEntity = Depends(
         IdentityManagerFactory.get_auth_verifier(["read:alert"])
     ),
@@ -1382,12 +1396,28 @@ def get_alert_audit(
             "tenant_id": tenant_id,
         },
     )
-    alert_audit = get_alert_audit_db(tenant_id, fingerprint)
-    if not alert_audit:
-        raise HTTPException(status_code=404, detail="Alert not found")
+    group_ids = None
+    try:
+        group_ids = parse_groups(groups)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
 
-    grouped_events = AlertAuditDto.from_orm_list(alert_audit)
-    return grouped_events
+    alert_audit = get_alert_audit_db(
+        tenant_id, fingerprint, limit=limit, groups=group_ids
+    )
+
+    if not alert_audit:
+        # Legacy behavior: an alert with no audit rows at all is a 404.
+        # With a group filter the UI asks for a subset only, so an empty
+        # result is a valid answer (200 []).
+        if not group_ids:
+            raise HTTPException(status_code=404, detail="Alert not found")
+        return []
+
+    # The " xN" collapse of adjacent identical rows applies only to the
+    # unfiltered (legacy) response; a filtered response returns every row
+    # individually.
+    return AlertAuditDto.from_orm_list(alert_audit, collapse_duplicates=not group_ids)
 
 
 @router.get("/quality/metrics", description="Get alert quality")
