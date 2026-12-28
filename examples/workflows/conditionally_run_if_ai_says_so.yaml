@@ -14,7 +14,7 @@ workflow:
         type: openai
         with:
           prompt: "There is a task cleaning MySQL database. Should we run the task if we received an alert with such a name {{ alert.name }}?"
-          model: "gpt-4o-mini" # This model supports structured output
+          model: "gpt-6-luna" # This model supports structured output
           structured_output_format: # We limit what model could return
             type: json_schema
             json_schema:

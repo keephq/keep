@@ -164,7 +164,7 @@ class IncidentReportsBl:
                 },
             },
             seed=1239,
-            **get_ai_temperature_kwargs(0.2),
+            **get_ai_temperature_kwargs(0.2, OPENAI_MODEL_NAME),
         )
 
         model_response = response.choices[0].message.content

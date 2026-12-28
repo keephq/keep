@@ -16,7 +16,7 @@ workflow:
         type: openai  # Could be also LiteLLM
         with:
           prompt: "You received such an alert {{alert}}, generate missing fields."
-          model: "gpt-4o-mini" # This model supports structured output
+          model: "gpt-6-luna" # This model supports structured output
           structured_output_format: # We limit what model could return
             type: json_schema
             json_schema:

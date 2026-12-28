@@ -4,6 +4,7 @@ import pydantic
 
 from openai import OpenAI
 
+from keep.api.utils.ai_utils import is_openai_gpt_6_luna
 from keep.contextmanager.contextmanager import ContextManager
 from keep.providers.base.base_provider import BaseProvider
 from keep.providers.models.provider_config import ProviderConfig
@@ -52,7 +53,7 @@ class OpenaiProvider(BaseProvider):
     def _query(
         self,
         prompt,
-        model="gpt-4o-mini",
+        model="gpt-6-luna",
         max_tokens=1024,
         structured_output_format=None,
     ):
@@ -60,11 +61,19 @@ class OpenaiProvider(BaseProvider):
             api_key=self.authentication_config.api_key,
             organization=self.authentication_config.organization_id,
         )
+        limit_kwargs = {"max_tokens": max_tokens}
+        if model == "gpt-6-luna":
+            # The pinned openai package has no arguments for these parameters.
+            extra_body = {"max_completion_tokens": max_tokens}
+            if is_openai_gpt_6_luna(model):
+                # Without reasoning, the whole limit is left for the answer.
+                extra_body["reasoning_effort"] = "none"
+            limit_kwargs = {"extra_body": extra_body}
         response = client.chat.completions.create(
             model=model,
             messages=[{"role": "user", "content": prompt}],
-            max_tokens=max_tokens,
             response_format=structured_output_format,
+            **limit_kwargs,
         )
         response = response.choices[0].message.content
         try:
@@ -105,7 +114,7 @@ if __name__ == "__main__":
     print(
         provider.query(
             prompt="Here is an alert, define environment for it: Clients are panicking, nothing works.",
-            model="gpt-4o-mini",
+            model="gpt-6-luna",
             structured_output_format={
                 "type": "json_schema",
                 "json_schema": {
