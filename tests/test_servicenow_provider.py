@@ -481,3 +481,13 @@ class TestPullTopologyFields:
         assert "owned_by.name" in fields
         assert "manufacturer.name" in fields
         assert "owned_by.namemanufacturer.name" not in fields
+
+
+class TestGetIncidentId:
+    """Tests for _get_incident_id return type and determinism."""
+
+    def test_get_incident_id_returns_uuid_str(self):
+        incident_id = ServicenowProvider._get_incident_id("INC0010001")
+        assert isinstance(incident_id, str)
+        assert incident_id == ServicenowProvider._get_incident_id("INC0010001")
+        assert incident_id != ServicenowProvider._get_incident_id("INC0010002")
