@@ -188,6 +188,7 @@ def get_all_incidents(
             offset=offset,
             sorting=sorting,
             cel=cel,
+            filters=filters,
             allowed_incident_ids=allowed_incident_ids,
         )
         logger.info(
