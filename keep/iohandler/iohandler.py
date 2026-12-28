@@ -290,6 +290,17 @@ class IOHandler:
 
         return parsed_string
 
+    @staticmethod
+    def _is_signed_number(node) -> bool:
+        """True for a literal such as -5 or +1.5, which ast parses as a UnaryOp."""
+        return (
+            isinstance(node, ast.UnaryOp)
+            and isinstance(node.op, (ast.USub, ast.UAdd))
+            and isinstance(node.operand, ast.Constant)
+            and isinstance(node.operand.value, (int, float))
+            and not isinstance(node.operand.value, bool)
+        )
+
     def _parse_token(self, token):
         # else, it contains a function e.g. len({{ value }}) or split({{ value }}, 'a', 'b')
         def _parse(self, tree):
@@ -309,6 +320,8 @@ class IOHandler:
                         _arg = _parse(self, arg)
                     elif isinstance(arg, ast.Str) or isinstance(arg, ast.Constant):
                         _arg = str(arg.s)
+                    elif self._is_signed_number(arg):
+                        _arg = str(ast.literal_eval(arg))
                     elif isinstance(arg, ast.Dict):
                         _arg = ast.literal_eval(arg)
                     elif (
@@ -352,6 +365,8 @@ class IOHandler:
                         _kwargs[key] = _parse(self, value)
                     elif isinstance(value, ast.Str) or isinstance(value, ast.Constant):
                         _kwargs[key] = str(value.s)
+                    elif self._is_signed_number(value):
+                        _kwargs[key] = str(ast.literal_eval(value))
                     elif isinstance(value, ast.Dict):
                         _kwargs[key] = ast.literal_eval(value)
                     elif (
