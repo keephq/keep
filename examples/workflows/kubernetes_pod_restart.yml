@@ -1,0 +1,68 @@
+workflow:
+  id: kubernetes-pod-restart-remediation
+  name: Kubernetes Pod Restart Remediation
+  description: Fetch failing pod logs and events, restart a pod after error patterns, or roll out a deployment.
+  triggers:
+    - type: manual
+    - type: alert
+      filters:
+        - key: source
+          value: kubernetes
+        - key: pod_status
+          value: CrashLoopBackOff
+  steps:
+    - name: get-failing-pod-logs
+      if: "{{ alert.pod_name and alert.namespace }}"
+      provider:
+        type: kubernetes
+        config: "{{ providers.kubernetes }}"
+        with:
+          command_type: get_logs
+          namespace: "{{ alert.namespace }}"
+          pod_name: "{{ alert.pod_name }}"
+          container_name: "{{ alert.container_name }}"
+          tail_lines: 200
+
+    - name: get-namespace-events
+      if: "{{ alert.namespace }}"
+      provider:
+        type: kubernetes
+        config: "{{ providers.kubernetes }}"
+        with:
+          command_type: get_events
+          namespace: "{{ alert.namespace }}"
+          pod_name: "{{ alert.pod_name }}"
+
+  actions:
+    - name: restart-pod-after-errors
+      if: >-
+        {{ alert.pod_name and alert.namespace and
+           (steps.get-failing-pod-logs.results | select('search', 'ERROR|Exception|Traceback') | list | length > 0) }}
+      provider:
+        type: kubernetes
+        config: "{{ providers.kubernetes }}"
+        with:
+          action: restart_pod
+          namespace: "{{ alert.namespace }}"
+          pod_name: "{{ alert.pod_name }}"
+          message: "Restarting pod after an error was found in its logs"
+
+    - name: rollout-restart-deployment
+      if: "{{ alert.deployment_name and alert.namespace and alert.restart_deployment }}"
+      provider:
+        type: kubernetes
+        config: "{{ providers.kubernetes }}"
+        with:
+          action: rollout_restart
+          kind: deployment
+          name: "{{ alert.deployment_name }}"
+          namespace: "{{ alert.namespace }}"
+
+    - name: report-actions
+      provider:
+        type: console
+        with:
+          message: |
+            Kubernetes remediation workflow finished for namespace {{ alert.namespace }}.
+            Pod: {{ alert.pod_name | default('not specified') }}
+            Deployment: {{ alert.deployment_name | default('not specified') }}
