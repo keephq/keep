@@ -1,4 +1,4 @@
-{/* This snippet is automatically generated using scripts/docs_render_provider_snippets.py 
+{/* This snippet is automatically generated using scripts/docs_render_provider_snippets.py
 Do not edit it manually, as it will be overwritten */}
 
 ## Authentication
@@ -9,6 +9,8 @@ This provider requires authentication.
 - **password**: HTTP basic authentication - Password (required: False, sensitive: True)
 - **bearer_token**: Bearer Token (required: False, sensitive: True)
 - **x_scope_orgid**: X-Scope-OrgID Header (required: False, sensitive: False)
+- **account_id**: VictoriaLogs account ID for multi-tenancy (required: False, sensitive: False)
+- **project_id**: VictoriaLogs project ID for multi-tenancy (required: False, sensitive: False)
 - **insecure**: Skip TLS verification (required: False, sensitive: False)
 
 Certain scopes may be required to perform specific actions or queries via the provider. Below is a summary of relevant scopes and their use cases:
@@ -46,3 +48,9 @@ steps:
 
 Check the following workflow example:
 - [query_victorialogs.yaml](https://github.com/keephq/keep/blob/main/examples/workflows/query_victorialogs.yaml)
+
+
+## Provider Methods
+The provider exposes the following [Provider Methods](/providers/provider-methods#via-ai-assistant). They are available in the [AI Assistant](/overview/ai-incident-assistant).
+
+- **query_logs** Run a LogsQL query against VictoriaLogs. Queries without an explicit _time filter are limited to time_range (default 1h). (view, scopes: authenticated)

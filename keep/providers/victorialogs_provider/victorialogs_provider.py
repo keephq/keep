@@ -5,6 +5,7 @@ VictoriaLogsProvider is a class that allows you to query logs from VictoriaLogs.
 import base64
 import dataclasses
 import json
+import re
 import typing
 
 import pydantic
@@ -13,6 +14,7 @@ import requests
 from keep.contextmanager.contextmanager import ContextManager
 from keep.providers.base.base_provider import BaseProvider
 from keep.providers.models.provider_config import ProviderConfig, ProviderScope
+from keep.providers.models.provider_method import ProviderMethod
 
 
 @pydantic.dataclasses.dataclass
@@ -88,6 +90,26 @@ class VictorialogsProviderAuthConfig:
             "config_main_group": "authentication",
         },
     )
+    account_id: str = dataclasses.field(
+        default="",
+        metadata={
+            "required": False,
+            "description": "VictoriaLogs account ID for multi-tenancy",
+            "sensitive": False,
+            "config_sub_group": "tenant",
+            "config_main_group": "tenant",
+        },
+    )
+    project_id: str = dataclasses.field(
+        default="",
+        metadata={
+            "required": False,
+            "description": "VictoriaLogs project ID for multi-tenancy",
+            "sensitive": False,
+            "config_sub_group": "tenant",
+            "config_main_group": "tenant",
+        },
+    )
     insecure: bool = dataclasses.field(
         default=False,
         metadata={
@@ -115,6 +137,18 @@ class VictorialogsProvider(BaseProvider):
             description="The instance is valid and the user is authenticated",
         ),
     ]
+    PROVIDER_METHODS = [
+        ProviderMethod(
+            name="Query logs",
+            func_name="query_logs",
+            scopes=["authenticated"],
+            description=(
+                "Run a LogsQL query against VictoriaLogs. Queries without an explicit "
+                "_time filter are limited to time_range (default 1h)."
+            ),
+            type="view",
+        )
+    ]
 
     PROVIDER_CATEGORY = ["Monitoring"]
 
@@ -132,6 +166,35 @@ class VictorialogsProvider(BaseProvider):
         """
         self.authentication_config = VictorialogsProviderAuthConfig(
             **self.config.authentication
+        )
+
+    def query_logs(
+        self,
+        query: str,
+        limit: int = 20,
+        timeout: int = 30,
+        time_range: str = "1h",
+    ) -> list[dict]:
+        """Run a bounded LogsQL query through VictoriaLogs."""
+        if not query.strip():
+            raise ValueError("query must not be empty")
+        if not 1 <= limit <= 1000:
+            raise ValueError("limit must be between 1 and 1000")
+        if not 1 <= timeout <= 120:
+            raise ValueError("timeout must be between 1 and 120 seconds")
+        if not re.fullmatch(r"[1-9]\d*(?:ms|s|m|h|d|w|y)", time_range.strip()):
+            raise ValueError("time_range must be a positive LogsQL duration such as 1h")
+
+        if not re.search(r"(?<![\w.])_time\s*:", query):
+            query = f"_time:{time_range.strip()} {query}"
+
+        return self._query(
+            queryType="query",
+            query=query,
+            limit=str(limit),
+            timeout=f"{timeout}s",
+            account_id=self.authentication_config.account_id,
+            project_id=self.authentication_config.project_id,
         )
 
     def validate_scopes(self):
@@ -214,15 +277,19 @@ class VictorialogsProvider(BaseProvider):
         """
         Query logs from VictoriaLogs.
         """
+        headers = self.generate_auth_headers()
+        headers.update(
+            {
+                "AccountID": account_id or self.authentication_config.account_id,
+                "ProjectID": project_id or self.authentication_config.project_id,
+            }
+        )
+        headers = {key: value for key, value in headers.items() if value}
 
         if queryType == "query":
             url = self._get_url("/select/logsql/query")
             params = {"query": query, "limit": limit, "timeout": timeout}
             params = {k: v for k, v in params.items() if v}
-
-            headers = self.generate_auth_headers()
-            headers.update({"AccountID": account_id, "ProjectID": project_id})
-            headers = {k: v for k, v in headers.items() if v}
 
             response = requests.post(
                 url=url,
@@ -245,10 +312,6 @@ class VictorialogsProvider(BaseProvider):
             url = self._get_url("/select/logsql/hits")
             params = {"query": query, "start": start, "end": end, "step": step}
             params = {k: v for k, v in params.items() if v}
-
-            headers = self.generate_auth_headers()
-            headers.update({"AccountID": account_id, "ProjectID": project_id})
-            headers = {k: v for k, v in headers.items() if v}
 
             response = requests.post(
                 url=url,
@@ -274,7 +337,7 @@ class VictorialogsProvider(BaseProvider):
             response = requests.post(
                 url=url,
                 data=params,
-                headers=self.generate_auth_headers(),
+                headers=headers,
                 verify=not self.authentication_config.insecure,
             )
 
@@ -296,7 +359,7 @@ class VictorialogsProvider(BaseProvider):
             response = requests.post(
                 url=url,
                 data=params,
-                headers=self.generate_auth_headers(),
+                headers=headers,
                 verify=not self.authentication_config.insecure,
             )
 

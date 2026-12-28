@@ -82,3 +82,51 @@ def test_query_with_noauth_does_not_raise(query_type, query):
 
     sent_headers = post.call_args.kwargs["headers"]
     assert "Authorization" not in sent_headers
+
+
+def test_query_uses_configured_tenant_headers():
+    provider = _build_provider(account_id="4", project_id="7")
+    response = MagicMock()
+    response.raise_for_status = MagicMock()
+    response.text = '{"_msg": "log line"}'
+
+    with patch("requests.post", return_value=response) as post:
+        provider._query(queryType="query", query="*")
+
+    assert post.call_args.kwargs["headers"] == {"AccountID": "4", "ProjectID": "7"}
+
+
+def test_query_tenant_headers_can_be_overridden_per_call():
+    provider = _build_provider(account_id="4", project_id="7")
+    response = MagicMock()
+    response.raise_for_status = MagicMock()
+    response.text = '{"_msg": "log line"}'
+
+    with patch("requests.post", return_value=response) as post:
+        provider._query(
+            queryType="query",
+            query="*",
+            account_id="9",
+            project_id="11",
+        )
+
+    assert post.call_args.kwargs["headers"] == {
+        "AccountID": "9",
+        "ProjectID": "11",
+    }
+
+
+@pytest.mark.parametrize(
+    "query_type",
+    ["query", "hits", "stats_query", "stats_query_range"],
+)
+def test_configured_tenant_headers_apply_to_all_query_types(query_type):
+    provider = _build_provider(account_id="4", project_id="7")
+    response = MagicMock()
+    response.raise_for_status = MagicMock()
+    response.text = '{"_msg": "log line"}'
+
+    with patch("requests.post", return_value=response) as post:
+        provider._query(queryType=query_type, query="*")
+
+    assert post.call_args.kwargs["headers"] == {"AccountID": "4", "ProjectID": "7"}
