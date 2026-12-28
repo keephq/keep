@@ -90,7 +90,9 @@ class Auth0Provider(BaseProvider):
             params["q"] = (
                 f"({params['q']}) AND (date:[{from_} TO {datetime.datetime.now().isoformat()}])"
             )
-        response = requests.get(url, headers=headers, params=params)
+        response = requests.get(
+            url, headers=headers, params=params, timeout=self.DEFAULT_TIMEOUT
+        )
         response.raise_for_status()
         logs = response.json()
         return logs

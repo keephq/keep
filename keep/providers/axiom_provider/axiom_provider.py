@@ -120,6 +120,7 @@ class AxiomProvider(BaseProvider):
             f"{datasets_api_url}/{dataset}/query?nocache={nocache}?format=tabular",
             headers=headers,
             json=body,
+            timeout=self.DEFAULT_TIMEOUT,
         )
 
         # Todo: log response details for better error handling

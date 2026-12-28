@@ -62,7 +62,7 @@ class AsanaProvider(BaseProvider):
         url = "https://app.asana.com/api/1.0/projects"
 
         try:
-            response = requests.get(url, headers=headers)
+            response = requests.get(url, headers=headers, timeout=self.DEFAULT_TIMEOUT)
 
             if response.status_code != 200:
                 response.raise_for_status()
@@ -108,7 +108,9 @@ class AsanaProvider(BaseProvider):
         payload = {"data": {"projects": projects, "name": name, **kwargs}}
 
         try:
-            response = requests.post(url, headers=headers, json=payload)
+            response = requests.post(
+                url, headers=headers, json=payload, timeout=self.DEFAULT_TIMEOUT
+            )
 
             if response.status_code != 201:
                 response.raise_for_status()
@@ -134,7 +136,9 @@ class AsanaProvider(BaseProvider):
         payload = {"data": {**kwargs}}
 
         try:
-            response = requests.put(url, headers=headers, json=payload)
+            response = requests.put(
+                url, headers=headers, json=payload, timeout=self.DEFAULT_TIMEOUT
+            )
 
             if response.status_code != 200:
                 response.raise_for_status()
