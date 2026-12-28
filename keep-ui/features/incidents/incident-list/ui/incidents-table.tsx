@@ -20,7 +20,7 @@ import { Button, Link } from "@/components/ui";
 import { MergeIncidentsModal } from "@/features/incidents/merge-incidents";
 import { IncidentDropdownMenu } from "./incident-dropdown-menu";
 import clsx from "clsx";
-import { IncidentChangeStatusSelect } from "features/incidents/change-incident-status";
+import { IncidentChangeStatusSelect } from "@/features/incidents/change-incident-status";
 import { useIncidentActions } from "@/entities/incidents/model";
 import { getIncidentName } from "@/entities/incidents/lib/utils";
 import {
@@ -54,7 +54,11 @@ function SelectedRowActions({
           color="orange"
           variant="primary"
           icon={DocumentChartBarIcon}
-          tooltip="Generate report for currently visible incidents"
+          tooltip={
+            selectedRowIds.length
+              ? `Generate report for selected incidents (${selectedRowIds.length})`
+              : "Generate report for all incidents in the selected time range"
+          }
           size="md"
           onClick={onGenerateReport}
         >
@@ -115,8 +119,8 @@ export default function IncidentsTable({
   const { bulkDeleteIncidents } = useIncidentActions();
   const [expanded, setExpanded] = useState<ExpandedState>({});
 
-  const [isGenerateReportModalOpen, setIsGenerateReportModalOpen] =
-    useState(false);
+  // CEL of the open report, or null when the report modal is closed
+  const [reportCel, setReportCel] = useState<string | null>(null);
   const [runWorkflowModalIncident, setRunWorkflowModalIncident] =
     useState<IncidentDto | null>();
 
@@ -349,10 +353,14 @@ export default function IncidentsTable({
     bulkDeleteIncidents(selectedRowIds, true);
   }, [bulkDeleteIncidents, selectedRowIds]);
 
-  const generateReport = useCallback(
-    () => setIsGenerateReportModalOpen(true),
-    [setIsGenerateReportModalOpen]
-  );
+  const generateReport = useCallback(() => {
+    if (selectedRowIds.length === 0) {
+      setReportCel(filterCel);
+      return;
+    }
+
+    setReportCel(`id in [${selectedRowIds.map((id) => `'${id}'`).join(", ")}]`);
+  }, [filterCel, selectedRowIds]);
 
   return (
     <>
@@ -398,10 +406,10 @@ export default function IncidentsTable({
           onSuccess={() => table.resetRowSelection()}
         />
       )}
-      {isGenerateReportModalOpen && (
+      {reportCel !== null && (
         <GenerateReportModal
-          filterCel={filterCel}
-          onClose={() => setIsGenerateReportModalOpen(false)}
+          filterCel={reportCel}
+          onClose={() => setReportCel(null)}
         />
       )}
     </>
