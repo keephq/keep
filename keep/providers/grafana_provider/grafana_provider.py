@@ -420,6 +420,14 @@ class GrafanaProvider(BaseTopologyProvider, ProviderHealthMixin):
             )
 
             extra = {}
+            # Keep receipt time separate from Grafana's alert episode.
+            for field, target in (
+                ("startsAt", "grafanaStartsAt"),
+                ("endsAt", "grafanaEndsAt"),
+            ):
+                value = alert.get(field)
+                if isinstance(value, str):
+                    extra[target] = value
 
             annotations = alert.get("annotations", {})
             if annotations:
