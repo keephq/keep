@@ -60,6 +60,7 @@ export interface AlertDto {
   providerId?: string;
   group?: boolean;
   note?: string;
+  comments_count?: number;
   isNoisy?: boolean;
   enriched_fields: string[];
   incident?: string;

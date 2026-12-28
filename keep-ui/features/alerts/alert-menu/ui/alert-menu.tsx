@@ -10,6 +10,7 @@ import {
 import {
   ChevronDoubleRightIcon,
   ArchiveBoxIcon,
+  ChatBubbleLeftEllipsisIcon,
   PlusIcon,
   UserPlusIcon,
   PlayIcon,
@@ -51,6 +52,7 @@ import { useConfig } from "@/utils/hooks/useConfig";
 interface Props {
   alert: AlertDto;
   setNoteModalAlert?: (alert: AlertDto) => void;
+  setCommentsModalAlert?: (alert: AlertDto) => void;
   setTicketModalAlert?: (alert: AlertDto) => void;
   setRunWorkflowModalAlert?: (alert: AlertDto) => void;
   setDismissModalAlert?: (alert: AlertDto[]) => void;
@@ -67,6 +69,13 @@ interface MenuItem {
   onClick: () => void;
   disabled?: boolean;
   show?: boolean;
+  // Sidebar mode only: keep the sidebar open after the click, for actions
+  // whose modal opens on top of the sidebar (e.g. Comments)
+  keepSidebarOpen?: boolean;
+  // Sidebar mode only: accessible name of the action button
+  ariaLabel?: string;
+  // Sidebar mode only: native tooltip of the action button
+  title?: string;
 }
 
 // Add the tooltip type
@@ -74,6 +83,7 @@ interface MenuItem {
 export function AlertMenu({
   alert,
   setNoteModalAlert,
+  setCommentsModalAlert,
   setTicketModalAlert,
   setRunWorkflowModalAlert,
   setDismissModalAlert,
@@ -364,6 +374,30 @@ export function AlertMenu({
           )}
         />
       )}
+      {setCommentsModalAlert && (
+        <Button
+          variant="light"
+          onClick={(e) => {
+            e.stopPropagation();
+            setCommentsModalAlert(alert);
+          }}
+          className={actionIconButtonClassName}
+          tooltip={`Comments${
+            alert.comments_count && alert.comments_count > 0
+              ? ` (${alert.comments_count})`
+              : ""
+          }`}
+          icon={() => (
+            <ChatBubbleLeftEllipsisIcon
+              className={`w-4 h-4 ${
+                alert.comments_count && alert.comments_count > 0
+                  ? "text-green-500"
+                  : "text-gray-400"
+              }`}
+            />
+          )}
+        />
+      )}
       {relevantWorkflowExecution && (
         <Button
           variant="light"
@@ -505,6 +539,32 @@ export function AlertMenu({
         label: "View Alert",
         onClick: openAlertPayloadModal,
       },
+      {
+        // Same chat-bubble + green/gray indication as the table quick action:
+        // the icon component receives its size classes from the menu renderer
+        icon: (props: { className?: string }) => (
+          <ChatBubbleLeftEllipsisIcon
+            {...props}
+            className={clsx(
+              props?.className,
+              alert.comments_count && alert.comments_count > 0
+                ? "text-green-500"
+                : "text-gray-400"
+            )}
+          />
+        ),
+        label: "Comments",
+        onClick: () => setCommentsModalAlert?.(alert),
+        show: !!setCommentsModalAlert,
+        // The modal opens on top of the sidebar so the operator stays in the
+        // alert context and sees the refreshed indication after closing it
+        keepSidebarOpen: true,
+        ariaLabel: `Comments for ${alert.name}`,
+        title:
+          alert.comments_count && alert.comments_count > 0
+            ? `Comments (${alert.comments_count})`
+            : "Comments",
+      },
       ...(provider?.methods?.map((method) => ({
         icon: (props: any) => (
           <DynamicImageProviderIcon
@@ -544,6 +604,7 @@ export function AlertMenu({
       alert,
       onDismiss,
       setIsIncidentSelectorOpen,
+      setCommentsModalAlert,
       setRunWorkflowModalAlert,
       router,
       presetName,
@@ -570,9 +631,13 @@ export function AlertMenu({
                 key={item.label + index}
                 onClick={() => {
                   item.onClick();
-                  toggleSidebar?.();
+                  if (!item.keepSidebarOpen) {
+                    toggleSidebar?.();
+                  }
                 }}
                 disabled={item.disabled}
+                aria-label={item.ariaLabel ?? item.label}
+                title={item.title}
                 className="flex items-center space-x-2 px-3 py-2 text-sm text-gray-700 hover:bg-gray-100 disabled:opacity-50 rounded-tremor-default"
               >
                 <Icon className="w-4 h-4" />

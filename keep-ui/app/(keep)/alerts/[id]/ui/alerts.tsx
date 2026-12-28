@@ -7,6 +7,7 @@ import { usePresets, type Preset } from "@/entities/presets/model";
 import { AlertHistoryModal } from "@/features/alerts/alert-history";
 import { AlertAssignTicketModal } from "@/features/alerts/alert-assign-ticket";
 import { AlertNoteModal } from "@/features/alerts/alert-note";
+import { AlertCommentsModal } from "@/features/alerts/alert-comments";
 import { AlertMethodModal } from "@/features/alerts/alert-call-provider-method";
 import { ManualRunWorkflowModal } from "@/features/workflows/manual-run-workflow";
 import { AlertDismissModal } from "@/features/alerts/dismiss-alert";
@@ -65,6 +66,8 @@ export default function Alerts({ presetName, initialFacets }: AlertsProps) {
   const searchParams = useSearchParams();
   // hooks for the note and ticket modals
   const [noteModalAlert, setNoteModalAlert] = useState<AlertDto | null>();
+  const [commentsModalAlert, setCommentsModalAlert] =
+    useState<AlertDto | null>();
   const [ticketModalAlert, setTicketModalAlert] = useState<AlertDto | null>();
   const [runWorkflowModalAlert, setRunWorkflowModalAlert] =
     useState<AlertDto | null>();
@@ -204,6 +207,7 @@ export default function Alerts({ presetName, initialFacets }: AlertsProps) {
         isAsyncLoading={alertsLoading}
         setTicketModalAlert={setTicketModalAlert}
         setNoteModalAlert={setNoteModalAlert}
+        setCommentsModalAlert={setCommentsModalAlert}
         setRunWorkflowModalAlert={setRunWorkflowModalAlert}
         setDismissModalAlert={setDismissModalAlert}
         setChangeStatusAlert={setChangeStatusAlert}
@@ -238,6 +242,10 @@ export default function Alerts({ presetName, initialFacets }: AlertsProps) {
       <AlertNoteModal
         handleClose={() => setNoteModalAlert(null)}
         alert={noteModalAlert ?? null}
+      />
+      <AlertCommentsModal
+        handleClose={() => setCommentsModalAlert(null)}
+        alert={commentsModalAlert ?? null}
       />
       <ManualRunWorkflowModal
         alert={runWorkflowModalAlert}

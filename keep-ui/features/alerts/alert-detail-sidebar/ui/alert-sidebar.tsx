@@ -37,6 +37,7 @@ type AlertSidebarProps = {
   setDismissModalAlert?: (alert: AlertDto[] | null) => void;
   setChangeStatusAlert?: (alert: AlertDto) => void;
   setIsIncidentSelectorOpen: (open: boolean) => void;
+  setCommentsModalAlert?: (alert: AlertDto | null) => void;
 };
 
 export const AlertSidebar = ({
@@ -47,6 +48,7 @@ export const AlertSidebar = ({
   setDismissModalAlert,
   setChangeStatusAlert,
   setIsIncidentSelectorOpen,
+  setCommentsModalAlert,
 }: AlertSidebarProps) => {
   const { useAlertAudit } = useAlerts();
   const {
@@ -156,6 +158,7 @@ export const AlertSidebar = ({
                     setDismissModalAlert={setDismissModalAlert}
                     setChangeStatusAlert={setChangeStatusAlert}
                     setIsIncidentSelectorOpen={setIsIncidentSelectorOpen}
+                    setCommentsModalAlert={setCommentsModalAlert}
                     toggleSidebar={toggle}
                   />
                 )}

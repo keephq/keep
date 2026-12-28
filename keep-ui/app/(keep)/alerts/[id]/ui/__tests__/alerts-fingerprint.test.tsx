@@ -41,6 +41,16 @@ jest.mock("@/widgets/alerts-table/ui/useAlertsTableData", () => ({
   useAlertsTableData: jest.fn(),
 }));
 
+// The alerts page renders AlertCommentsModal, which subscribes to the
+// "poll-alerts" websocket event; the global useConfig mock does not provide
+// useApiUrl, so stub the websocket hook instead of running the real Pusher.
+jest.mock("@/utils/hooks/usePusher", () => ({
+  useWebsocket: jest.fn().mockReturnValue({
+    bind: jest.fn(),
+    unbind: jest.fn(),
+  }),
+}));
+
 // ─── Mock UI utilities ───────────────────────────────────────────────────────
 
 jest.mock("@/shared/ui", () => ({
