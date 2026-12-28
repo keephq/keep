@@ -143,13 +143,20 @@ class CheckmkProvider(BaseProvider):
                 _check_values("long_date_time"), _check_values("short_date_time")
             )
 
+        # Host notifications always carry severity "OK" (see webhook-keep.py),
+        # so the host state (UP/DOWN/UNREACH) is what determines their severity.
+        if event.get("what") == "HOST":
+            severity = _set_severity(event.get("status")) or AlertSeverity.INFO
+        else:
+            severity = CheckmkProvider.SEVERITIES_MAP.get(
+                event.get("severity"), _set_severity(event.get("status"))
+            )
+
         alert = AlertDto(
             id=_check_values("id"),
             name=_check_values("check_command"),
             description=_check_values("summary"),
-            severity=CheckmkProvider.SEVERITIES_MAP.get(
-                event.get("severity"), _set_severity(event.get("status"))
-            ),
+            severity=severity,
             status=CheckmkProvider.STATUS_MAP.get(
                 event.get("status"), AlertStatus.FIRING
             ),
