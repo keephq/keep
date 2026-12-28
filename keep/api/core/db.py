@@ -699,7 +699,9 @@ def get_workflow_to_alert_execution_by_workflow_execution_id(
 
 
 def get_last_workflow_workflow_to_alert_executions(
-    session: Session, tenant_id: str
+    session: Session,
+    tenant_id: str,
+    alert_fingerprint: Optional[str] = None,
 ) -> list[WorkflowToAlertExecution]:
     """
     Get the latest workflow executions for each alert fingerprint.
@@ -707,12 +709,13 @@ def get_last_workflow_workflow_to_alert_executions(
     Args:
         session (Session): The database session.
         tenant_id (str): The tenant_id to filter the workflow executions by.
+        alert_fingerprint (Optional[str]): Optional alert fingerprint to restrict results to.
 
     Returns:
         list[WorkflowToAlertExecution]: A list of WorkflowToAlertExecution objects.
     """
     # Subquery to find the max started timestamp for each alert_fingerprint
-    max_started_subquery = (
+    max_started_query = (
         session.query(
             WorkflowToAlertExecution.alert_fingerprint,
             func.max(WorkflowExecution.started).label("max_started"),
@@ -723,11 +726,17 @@ def get_last_workflow_workflow_to_alert_executions(
         )
         .filter(WorkflowExecution.tenant_id == tenant_id)
         .filter(WorkflowExecution.started >= datetime.now() - timedelta(days=7))
-        .group_by(WorkflowToAlertExecution.alert_fingerprint)
+    )
+    if alert_fingerprint:
+        max_started_query = max_started_query.filter(
+            WorkflowToAlertExecution.alert_fingerprint == alert_fingerprint
+        )
+    max_started_subquery = max_started_query.group_by(
+        WorkflowToAlertExecution.alert_fingerprint
     ).subquery("max_started_subquery")
 
     # Query to find WorkflowToAlertExecution entries that match the max started timestamp
-    latest_workflow_to_alert_executions: list[WorkflowToAlertExecution] = (
+    latest_query = (
         session.query(WorkflowToAlertExecution)
         .join(
             WorkflowExecution,
@@ -742,8 +751,13 @@ def get_last_workflow_workflow_to_alert_executions(
             ),
         )
         .filter(WorkflowExecution.tenant_id == tenant_id)
-        .limit(1000)
-        .all()
+    )
+    if alert_fingerprint:
+        latest_query = latest_query.filter(
+            WorkflowToAlertExecution.alert_fingerprint == alert_fingerprint
+        )
+    latest_workflow_to_alert_executions: list[WorkflowToAlertExecution] = (
+        latest_query.limit(1000).all()
     )
     return latest_workflow_to_alert_executions
 

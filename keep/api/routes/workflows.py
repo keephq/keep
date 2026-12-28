@@ -652,6 +652,10 @@ async def create_workflow(
 
 @router.get("/executions", description="Get workflow executions by alert fingerprint")
 def get_workflow_executions_by_alert_fingerprint(
+    alert_fingerprint: Optional[str] = Query(
+        default=None,
+        description="Optional alert fingerprint to filter workflow executions",
+    ),
     authenticated_entity: AuthenticatedEntity = Depends(
         IdentityManagerFactory.get_auth_verifier(["read:workflows"])
     ),
@@ -660,7 +664,9 @@ def get_workflow_executions_by_alert_fingerprint(
     with tracer.start_as_current_span("get_workflow_executions_by_alert_fingerprint"):
         latest_workflow_to_alert_executions = (
             get_last_workflow_workflow_to_alert_executions(
-                session=session, tenant_id=authenticated_entity.tenant_id
+                session=session,
+                tenant_id=authenticated_entity.tenant_id,
+                alert_fingerprint=alert_fingerprint,
             )
         )
 
