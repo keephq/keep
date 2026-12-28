@@ -170,6 +170,7 @@
             "providers/documentation/databend-provider",
             "providers/documentation/datadog-provider",
             "providers/documentation/deepseek-provider",
+            "providers/documentation/dephealth-provider",
             "providers/documentation/discord-provider",
             "providers/documentation/dynatrace-provider",
             "providers/documentation/eks-provider",

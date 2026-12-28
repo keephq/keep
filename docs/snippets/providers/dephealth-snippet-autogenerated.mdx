@@ -1,0 +1,49 @@
+{/* This snippet is automatically generated using scripts/docs_render_provider_snippets.py
+Do not edit it manually, as it will be overwritten */}
+
+## Authentication
+This provider requires authentication.
+- **url**: Prometheus or VictoriaMetrics server URL (required: True, sensitive: False)
+- **username**: Username for basic authentication (required: False, sensitive: False)
+- **password**: Password for basic authentication (required: False, sensitive: True)
+- **verify**: Verify SSL certificates (required: False, sensitive: False)
+- **query**: PromQL query that returns one label group per topology edge (required: False, sensitive: False)
+- **latency_query**: PromQL query that returns the average check latency in seconds per (service, dependency); appended to the edge protocol. Set to an empty string to disable. (required: False, sensitive: False)
+- **service_label**: Label that names the reporting service (topology node) (required: False, sensitive: False)
+- **namespace_label**: Label that maps to the service namespace (required: False, sensitive: False)
+- **group_label**: Label that maps to the application (service group) (required: False, sensitive: False)
+- **dependency_label**: Label that names the dependency (edge target) (required: False, sensitive: False)
+- **protocol_label**: Label that maps to the edge protocol (required: False, sensitive: False)
+- **critical_label**: Label that marks the dependency as critical (yes/no) (required: False, sensitive: False)
+- **entry_label**: Label that marks the service as an application entry point (yes/no) (required: False, sensitive: False)
+
+Certain scopes may be required to perform specific actions or queries via the provider. Below is a summary of relevant scopes and their use cases:
+- **connectivity**: Connectivity Test (mandatory) 
+
+
+
+## In workflows
+
+This provider can be used in workflows.
+
+
+As "step" to query data, example:
+```yaml
+steps:
+    - name: Query dephealth
+      provider: dephealth
+      config: "{{ provider.my_provider_name }}"
+      with:
+        query: {value}  
+```
+
+
+
+
+If you need workflow examples with this provider, please raise a [GitHub issue](https://github.com/keephq/keep/issues).
+
+
+## Topology
+This provider pulls [topology](/overview/servicetopology) to Keep. It could be used in [correlations](/overview/correlation-topology)
+and [mapping](/overview/enrichment/mapping#mapping-with-topology-data), and as a context
+for [alerts](/alerts/sidebar#7-alert-topology-view) and [incidents](/overview#17-incident-topology).

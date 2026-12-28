@@ -33,6 +33,7 @@ By leveraging Keep Providers, users are able to deeply integrate Keep with the t
 - [Datadog](/providers/documentation/datadog-provider)
 - [Databend](/providers/documentation/databend-provider)
 - [DeepSeek](/providers/documentation/deepseek-provider)
+- [Dephealth](/providers/documentation/dephealth-provider)
 - [Discord](/providers/documentation/discord-provider)
 - [Dynatrace](/providers/documentation/dynatrace-provider)
 - [EKS](/providers/documentation/eks-provider)
