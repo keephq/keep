@@ -79,6 +79,8 @@ class SentryProvider(BaseProvider):
         ),
     ]
     DEFAULT_TIMEOUT = 600
+    # Most pages read per listing in one pull
+    MAX_PAGES = 10
     PROVIDER_CATEGORY = ["Monitoring"]
     SEVERITIES_MAP = {
         "fatal": AlertSeverity.CRITICAL,
@@ -440,6 +442,47 @@ class SentryProvider(BaseProvider):
                 self.logger.info(f"Sentry webhook already exists for {project_slug}")
         self.logger.info("Sentry webhook setup complete")
 
+    def __get_paginated(self, url: str) -> list:
+        """
+        Get every page of a Sentry list endpoint.
+
+        Sentry returns one page per request. Its Link header marks the next
+        page with rel="next", results="true" and a cursor value, which is
+        sent back as the cursor query parameter. Stops after MAX_PAGES pages
+        and logs a warning, so one very busy project can't make a pull
+        unbounded.
+
+        Args:
+            url (str): URL of the listing
+
+        Raises:
+            Exception: if a page fails
+
+        Returns:
+            list: the items of every page read
+        """
+        items = []
+        params = {}
+        for _ in range(SentryProvider.MAX_PAGES):
+            response = requests.get(
+                url,
+                headers=self.__headers,
+                params=params,
+                timeout=SentryProvider.DEFAULT_TIMEOUT,
+            )
+            if not response.ok:
+                raise Exception(response.json())
+            items.extend(response.json())
+            next_link = response.links.get("next", {})
+            if next_link.get("results") != "true" or not next_link.get("cursor"):
+                return items
+            params = {"cursor": next_link["cursor"]}
+        self.logger.warning(
+            "Stopped reading Sentry results at the page limit, later pages were skipped",
+            extra={"url": url, "max_pages": SentryProvider.MAX_PAGES},
+        )
+        return items
+
     def __get_issues(self, project_slug: str) -> dict:
         """
         Get all issues for a project
@@ -453,53 +496,39 @@ class SentryProvider(BaseProvider):
         Returns:
             dict: issues by id
         """
-        issues_response = requests.get(
-            f"{self.sentry_api}/projects/{self.sentry_org_slug}/{project_slug}/issues/?query=*",
-            headers=self.__headers,
+        issues = self.__get_paginated(
+            f"{self.sentry_api}/projects/{self.sentry_org_slug}/{project_slug}/issues/?query=*"
         )
-        if not issues_response.ok:
-            raise Exception(issues_response.json())
-        return {issue["id"]: issue for issue in issues_response.json()}
+        return {issue["id"]: issue for issue in issues}
 
     def _get_alerts(self) -> list[AlertDto]:
         all_events_by_project = {}
         all_issues_by_project = {}
         if self.authentication_config.project_slug:
-            response = requests.get(
-                f"{self.sentry_api}/projects/{self.sentry_org_slug}/{self.project_slug}/events/",
-                headers=self.__headers,
-                timeout=SentryProvider.DEFAULT_TIMEOUT,
+            all_events_by_project[self.project_slug] = self.__get_paginated(
+                f"{self.sentry_api}/projects/{self.sentry_org_slug}/{self.project_slug}/events/"
             )
-            if not response.ok:
-                raise Exception(response.json())
-            all_events_by_project[self.project_slug] = response.json()
             all_issues_by_project[self.project_slug] = self.__get_issues(
                 self.project_slug
             )
         else:
-            projects_response = requests.get(
-                f"{self.sentry_api}/projects/",
-                headers=self.__headers,
-                timeout=SentryProvider.DEFAULT_TIMEOUT,
-            )
-            if not projects_response.ok:
-                raise Exception("Failed to get projects")
-            projects = projects_response.json()
+            try:
+                projects = self.__get_paginated(f"{self.sentry_api}/projects/")
+            except Exception as e:
+                raise Exception("Failed to get projects") from e
             for project in projects:
                 project_slug = project.get("slug")
-                response = requests.get(
-                    f"{self.sentry_api}/projects/{self.sentry_org_slug}/{project_slug}/events/",
-                    headers=self.__headers,
-                    timeout=SentryProvider.DEFAULT_TIMEOUT,
-                )
-                if not response.ok:
-                    error = response.json()
+                try:
+                    events = self.__get_paginated(
+                        f"{self.sentry_api}/projects/{self.sentry_org_slug}/{project_slug}/events/"
+                    )
+                except Exception as e:
                     self.logger.warning(
                         "Failed to get events for project",
-                        extra={"project_slug": project_slug, **error},
+                        extra={"project_slug": project_slug, "error": str(e)},
                     )
                     continue
-                all_events_by_project[project_slug] = response.json()
+                all_events_by_project[project_slug] = events
                 all_issues_by_project[project_slug] = self.__get_issues(project_slug)
 
         if not all_events_by_project:
