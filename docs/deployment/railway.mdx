@@ -1,0 +1,32 @@
+---
+title: "Railway"
+sidebarTitle: "Railway"
+---
+
+### One-Click Deploy on Railway
+
+You can self-host Keep on [Railway](https://railway.com) with managed PostgreSQL, Redis, and pre-wired networking using the community one-click template:
+
+[![Deploy on Railway](https://railway.com/button.svg)](https://railway.com/deploy/keep-aiops-and-alert-management)
+
+### What's Included
+
+The Railway template provisions four services connected over Railway's private network, pinned to Keep `v0.55.0`:
+
+- **`keep-api`** (`us-central1-docker.pkg.dev/keephq/keep/keep-api:0.55.0`) — FastAPI backend with Gunicorn/Uvicorn workers and Redis-backed ARQ background workers.
+- **`keep-ui`** (`us-central1-docker.pkg.dev/keephq/keep/keep-ui:0.55.0`) — Next.js frontend configured with database authentication (`AUTH_TYPE=DB`).
+- **PostgreSQL 18** — Persistent managed database for alerts, incidents, workflows, users, and encrypted provider secrets (`SECRET_MANAGER_TYPE=DB`).
+- **Redis 8.2** — Persistent managed Redis instance powering Keep's ARQ worker queues.
+
+### First Login
+
+1. After deployment completes, open the generated public URL for the **`keep-ui`** service.
+2. Sign in with the default username `admin` (configured via `KEEP_DEFAULT_USERNAME` on `keep-api`).
+3. Retrieve the auto-generated password from the **`KEEP_DEFAULT_PASSWORD`** variable in your **`keep-api`** service **Variables** tab.
+
+### Healthchecks & Configuration
+
+- `keep-api` healthcheck is configured on `/healthcheck` (port `8080`).
+- `keep-ui` healthcheck is configured on `/` (port `3000`).
+- All secrets (`KEEP_JWT_SECRET`, `KEEP_DEFAULT_PASSWORD`, `NEXTAUTH_SECRET`, `POSTGRES_PASSWORD`, `REDIS_PASSWORD`) are automatically generated at deploy time via Railway template expressions.
+- You can customize authentication (e.g., OIDC, Auth0, Keycloak) or enable Pusher/Soketi websockets anytime via service environment variables. See [Configuration](/deployment/configuration) for all available options.
