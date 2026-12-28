@@ -103,3 +103,54 @@ def test_datasource_error_raises():
     with patch("requests.post", return_value=_response(payload)):
         with pytest.raises(ProviderException, match="table not found"):
             provider._query(datasource_uid="ds-uid", raw_sql="SELECT 1")
+
+
+def test_list_datasources_omits_urls():
+    provider = _build_provider()
+    payload = [
+        {
+            "uid": "ds-uid",
+            "name": "Prometheus",
+            "type": "prometheus",
+            "url": "http://internal.example.com:9090",
+            "isDefault": True,
+        }
+    ]
+    with patch("requests.get", return_value=_response(payload)) as get:
+        datasources = provider.list_datasources()
+
+    assert datasources == [
+        {
+            "uid": "ds-uid",
+            "name": "Prometheus",
+            "type": "prometheus",
+            "isDefault": True,
+        }
+    ]
+    assert "Authorization" in get.call_args.kwargs["headers"]
+
+
+def test_query_datasource_calls_existing_query():
+    provider = _build_provider()
+    with patch.object(provider, "_query", return_value=[{"Value": 1}]) as query:
+        result = provider.query_datasource(
+            datasource_uid="ds-uid", expr="up", instant=True
+        )
+
+    assert result == [{"Value": 1}]
+    assert query.call_args.kwargs["datasource_uid"] == "ds-uid"
+    assert query.call_args.kwargs["expr"] == "up"
+    assert query.call_args.kwargs["instant"] is True
+
+
+@pytest.mark.parametrize("query", [{"datasource": {"uid": "other"}}, {"refId": "B"}])
+def test_query_datasource_rejects_internal_query_overrides(query):
+    provider = _build_provider()
+    with pytest.raises(ValueError, match="must not override"):
+        provider.query_datasource(datasource_uid="ds-uid", query=query)
+
+
+def test_query_datasource_rejects_excessive_max_data_points():
+    provider = _build_provider()
+    with pytest.raises(ValueError, match="between 1 and 10000"):
+        provider.query_datasource(datasource_uid="ds-uid", max_data_points=10001)

@@ -19,17 +19,18 @@ from packaging.version import Version
 from keep.api.models.alert import AlertDto, AlertSeverity, AlertStatus
 from keep.api.models.db.topology import TopologyServiceInDto
 from keep.contextmanager.contextmanager import ContextManager
+from keep.exceptions.provider_exception import ProviderException
 from keep.providers.base.base_provider import (
     BaseProvider,
     BaseTopologyProvider,
     ProviderHealthMixin,
 )
-from keep.exceptions.provider_exception import ProviderException
 from keep.providers.base.provider_exceptions import GetAlertException
 from keep.providers.grafana_provider.grafana_alert_format_description import (
     GrafanaAlertFormatDescription,
 )
 from keep.providers.models.provider_config import ProviderConfig, ProviderScope
+from keep.providers.models.provider_method import ProviderMethod
 from keep.providers.providers_factory import ProvidersFactory
 
 logger = logging.getLogger(__name__)
@@ -73,6 +74,28 @@ class GrafanaProvider(BaseTopologyProvider, ProviderHealthMixin):
     """Pull/Push alerts & Topology map from Grafana."""
 
     PROVIDER_CATEGORY = ["Monitoring", "Developer Tools"]
+    PROVIDER_METHODS = [
+        ProviderMethod(
+            name="List datasources",
+            func_name="list_datasources",
+            description=(
+                "List Grafana datasource names, UIDs, and types. Use a datasource UID "
+                "with query_datasource."
+            ),
+            type="view",
+        ),
+        ProviderMethod(
+            name="Query datasource",
+            func_name="query_datasource",
+            description=(
+                "Run a query against a Grafana datasource. Use list_datasources to "
+                "find its UID. For Prometheus-compatible datasources provide expr; "
+                "for SQL datasources provide raw_sql. Use query for datasource-specific "
+                "query fields when needed."
+            ),
+            type="view",
+        ),
+    ]
     KEEP_GRAFANA_WEBHOOK_INTEGRATION_NAME = "keep-grafana-webhook-integration"
     FINGERPRINT_FIELDS = ["fingerprint"]
 
@@ -153,6 +176,64 @@ class GrafanaProvider(BaseTopologyProvider, ProviderHealthMixin):
         """
         self.authentication_config = GrafanaProviderAuthConfig(
             **self.config.authentication
+        )
+
+    def list_datasources(self) -> list[dict]:
+        """Return datasource identifiers without exposing datasource URLs."""
+        response = requests.get(
+            f"{self.authentication_config.host}/api/datasources",
+            headers={"Authorization": f"Bearer {self.authentication_config.token}"},
+            timeout=self.QUERY_TIMEOUT,
+        )
+        if not response.ok:
+            raise ProviderException(
+                f"Failed to list Grafana datasources: "
+                f"{response.status_code} {response.text}"
+            )
+
+        datasources = response.json()
+        if not isinstance(datasources, list) or not all(
+            isinstance(datasource, dict) for datasource in datasources
+        ):
+            raise ProviderException("Grafana returned an invalid datasource list")
+
+        return [
+            {key: datasource.get(key) for key in ("uid", "name", "type", "isDefault")}
+            for datasource in datasources
+        ]
+
+    def query_datasource(
+        self,
+        datasource_uid: str,
+        expr: str = "",
+        raw_sql: str = "",
+        start: str = "now-1h",
+        end: str = "now",
+        instant: bool = False,
+        max_data_points: int = 1000,
+        query: dict | None = None,
+    ) -> list[dict]:
+        """Query a Grafana datasource, returning rows from its data frames."""
+        if not datasource_uid.strip():
+            raise ValueError("datasource_uid must not be empty")
+        if not 1 <= max_data_points <= 10000:
+            raise ValueError("max_data_points must be between 1 and 10000")
+        if query is not None and not isinstance(query, dict):
+            raise ValueError("query must be a JSON object")
+        if query and {"datasource", "maxDataPoints", "refId"}.intersection(query):
+            raise ValueError(
+                "query must not override datasource, maxDataPoints, or refId"
+            )
+
+        return self._query(
+            datasource_uid=datasource_uid,
+            expr=expr,
+            raw_sql=raw_sql,
+            start=start,
+            end=end,
+            instant=instant,
+            max_data_points=max_data_points,
+            query=query,
         )
 
     def validate_scopes(self) -> dict[str, bool | str]:
