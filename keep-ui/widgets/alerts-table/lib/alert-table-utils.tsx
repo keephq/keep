@@ -47,6 +47,11 @@ import {
   useSeverityMapping,
 } from "@/entities/alerts/model/useSeverityMapping";
 import {
+  resolveLabelColor,
+  useLabelColors,
+} from "@/entities/alerts/model/useLabelColors";
+import { LabelBadge } from "@/shared/ui/LabelBadge/LabelBadge";
+import {
   formatDateTime,
   TimeFormatOption,
   isDateTimeColumn,
@@ -255,6 +260,7 @@ export const useAlertTableCols = (
   const effectiveColumnRenameMapping =
     columnRenameMapping ?? storedColumnRenameMapping;
   const { severityMapping: severityMappingConfig } = useSeverityMapping();
+  const [labelColorConfig] = useLabelColors();
 
   // flexRender treats a function passed as `cell` as a React component, so a new
   // function on every render makes React unmount and remount every row's menu.
@@ -330,6 +336,34 @@ export const useAlertTableCols = (
           const value = context.getValue();
           const row = context.row;
           const isExpanded = isRowExpanded?.(row.original.fingerprint);
+
+          // Label columns colorize non-empty primitive values with the
+          // user's label color rules.
+          if (
+            colName.startsWith("labels.") &&
+            value != null &&
+            typeof value !== "object" &&
+            String(value) !== ""
+          ) {
+            const labelKey = colName.slice("labels.".length);
+            const color = resolveLabelColor(
+              labelColorConfig,
+              labelKey,
+              String(value)
+            );
+            if (color) {
+              // The column header already names the label, show the value only.
+              return (
+                <LabelBadge
+                  name={labelKey}
+                  value={String(value)}
+                  color={color}
+                  style={labelColorConfig.style}
+                  showName={false}
+                />
+              );
+            }
+          }
 
           if (typeof value === "object" && value !== null) {
             return (

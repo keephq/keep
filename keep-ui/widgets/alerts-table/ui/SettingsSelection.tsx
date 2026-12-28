@@ -14,6 +14,7 @@ import { Table } from "@tanstack/table-core";
 import { AlertDto } from "@/entities/alerts/model";
 import ColumnSelection from "./ColumnSelection";
 import { AlertTableThemeSelection } from "@/features/alerts/change-alert-table-theme";
+import { LabelColorsSelection } from "@/features/alerts/label-colors";
 import { SeverityMappingSelection } from "@/features/alerts/severity-mapping";
 import { RowStyleSelection } from "@/widgets/alerts-table/ui/RowStyleSelection";
 import { ActionTraySelection } from "@/widgets/alerts-table/ui/ActionTraySelection";
@@ -56,7 +57,7 @@ export default function SettingsSelection({
           />
           <Popover.Overlay className="fixed inset-0 bg-black opacity-30 z-20" />
           <Popover.Panel
-            className="bg-white z-30 p-4 rounded-sm w-[400px]"
+            className="bg-white z-30 p-4 rounded-sm w-[600px]"
             ref={refs.setFloating}
             data-testid="settings-panel"
             style={{
@@ -81,6 +82,7 @@ export default function SettingsSelection({
                   <Tab data-testid="tab-severity">Severity</Tab>
                   <Tab data-testid="tab-row-style">Row Style</Tab>
                   <Tab data-testid="tab-action-tray">Action Tray</Tab>
+                  <Tab data-testid="tab-label-colors">Label colors</Tab>
                 </TabList>
                 <TabPanels className="flex-1 overflow-hidden">
                   <TabPanel className="h-full" data-testid="panel-columns">
@@ -102,6 +104,9 @@ export default function SettingsSelection({
                   </TabPanel>
                   <TabPanel className="h-full" data-testid="panel-action-tray">
                     <ActionTraySelection onClose={close} />
+                  </TabPanel>
+                  <TabPanel className="h-full" data-testid="panel-label-colors">
+                    <LabelColorsSelection onClose={close} />
                   </TabPanel>
                 </TabPanels>
               </TabGroup>

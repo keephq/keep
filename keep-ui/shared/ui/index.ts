@@ -11,6 +11,7 @@ export { SeverityLabel } from "./SeverityLabel";
 export { DropdownMenu } from "./DropdownMenu";
 export { SeverityBorderIcon } from "./SeverityBorderIcon";
 export { TableSeverityCell } from "./TableSeverityCell";
+export { LabelBadge } from "./LabelBadge/LabelBadge";
 export { Select } from "./Select";
 export { VerticalRoundedList } from "./VerticalRoundedList";
 export { ErrorComponent } from "./ErrorComponent";

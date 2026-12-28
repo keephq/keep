@@ -341,3 +341,250 @@ describe("useAlertTableCols generated columns with dotted label keys", () => {
     expect(rowWithoutLabel.getValue("labels.severity")).toBe("warning");
   });
 });
+
+const severityRulesDoc = {
+  version: 1 as const,
+  style: "solid" as const,
+  rules: [
+    {
+      id: "r1",
+      label: "severity",
+      mode: "values" as const,
+      values: { critical: "#e5484d" },
+      fallback: null,
+    },
+  ],
+};
+
+const renderGeneratedCell = (id: string, cell: unknown, value: unknown) =>
+  render(
+    flexRender(
+      cell as any,
+      {
+        getValue: () => value,
+        column: {
+          id,
+          getFacetedRowModel: () => ({ rows: [{ getValue: () => value }] }),
+        },
+        row: { original: {} as AlertDto },
+      } as any
+    )
+  );
+
+describe("useAlertTableCols label columns", () => {
+  it("colors a label column value when a rule matches", () => {
+    mockStorageOverrides["label-color-rules"] = severityRulesDoc;
+
+    const { result } = renderHook(() =>
+      useAlertTableCols({
+        presetName: "feed",
+        additionalColsToGenerate: ["labels.severity"],
+      })
+    );
+
+    renderGeneratedCell(
+      "labels.severity",
+      findColumn(result.current, "labels.severity").cell,
+      "critical"
+    );
+
+    const badge = screen.getByTestId("label-badge");
+    // the column header already names the label, only the value is shown
+    expect(badge.textContent).toBe("critical");
+    expect(badge).toHaveStyle({
+      backgroundColor: "#e5484d",
+      // white reaches only about 3.9:1 on #e5484d, black about 5.4:1
+      color: "#000000",
+    });
+  });
+
+  it("adds an inline border color to label badges in the soft style", () => {
+    mockStorageOverrides["label-color-rules"] = {
+      ...severityRulesDoc,
+      style: "soft" as const,
+    };
+
+    const { result } = renderHook(() =>
+      useAlertTableCols({
+        presetName: "feed",
+        additionalColsToGenerate: ["labels.severity"],
+      })
+    );
+
+    renderGeneratedCell(
+      "labels.severity",
+      findColumn(result.current, "labels.severity").cell,
+      "critical"
+    );
+
+    // #e5484d has hue 358, so the soft border is hsl(358, 55%, 75%)
+    expect(screen.getByTestId("label-badge")).toHaveStyle({
+      borderColor: "hsl(358, 55%, 75%)",
+    });
+  });
+
+  it("keeps the plain value when no rule matches", () => {
+    const { result } = renderHook(() =>
+      useAlertTableCols({
+        presetName: "feed",
+        additionalColsToGenerate: ["labels.severity"],
+      })
+    );
+
+    renderGeneratedCell(
+      "labels.severity",
+      findColumn(result.current, "labels.severity").cell,
+      "critical"
+    );
+
+    expect(screen.getByText("critical")).toBeTruthy();
+    expect(screen.queryByTestId("label-badge")).toBeNull();
+  });
+
+  it("still renders object values as an accordion in label columns", () => {
+    mockStorageOverrides["label-color-rules"] = severityRulesDoc;
+
+    const { result } = renderHook(() =>
+      useAlertTableCols({
+        presetName: "feed",
+        additionalColsToGenerate: ["labels.severity"],
+      })
+    );
+
+    renderGeneratedCell(
+      "labels.severity",
+      findColumn(result.current, "labels.severity").cell,
+      { severity: "critical" }
+    );
+
+    expect(screen.getByText("Value")).toBeTruthy();
+    expect(screen.queryByTestId("label-badge")).toBeNull();
+  });
+
+  it("does not color the column when the rule is for another label", () => {
+    mockStorageOverrides["label-color-rules"] = {
+      version: 1 as const,
+      style: "solid" as const,
+      rules: [
+        {
+          id: "r1",
+          label: "env",
+          mode: "values" as const,
+          values: { critical: "#e5484d" },
+          fallback: null,
+        },
+      ],
+    };
+
+    const { result } = renderHook(() =>
+      useAlertTableCols({
+        presetName: "feed",
+        additionalColsToGenerate: ["labels.severity"],
+      })
+    );
+
+    renderGeneratedCell(
+      "labels.severity",
+      findColumn(result.current, "labels.severity").cell,
+      "critical"
+    );
+
+    expect(screen.getByText("critical")).toBeTruthy();
+    expect(screen.queryByTestId("label-badge")).toBeNull();
+  });
+
+  it("does not color an undefined value even with a fallback rule", () => {
+    mockStorageOverrides["label-color-rules"] = {
+      version: 1 as const,
+      style: "solid" as const,
+      rules: [
+        {
+          id: "r1",
+          label: "severity",
+          mode: "values" as const,
+          values: { critical: "#e5484d" },
+          fallback: "#00ff00",
+        },
+      ],
+    };
+
+    const { result } = renderHook(() =>
+      useAlertTableCols({
+        presetName: "feed",
+        additionalColsToGenerate: ["labels.severity"],
+      })
+    );
+
+    renderGeneratedCell(
+      "labels.severity",
+      findColumn(result.current, "labels.severity").cell,
+      undefined
+    );
+
+    expect(screen.queryByTestId("label-badge")).toBeNull();
+    // the cell stays empty, exactly as before the label rules existed
+    expect(screen.queryByText("undefined")).toBeNull();
+  });
+
+  it("does not color an undefined value under a unique rule", () => {
+    mockStorageOverrides["label-color-rules"] = {
+      version: 1 as const,
+      style: "solid" as const,
+      rules: [
+        {
+          id: "r1",
+          label: "severity",
+          mode: "unique" as const,
+          values: {},
+          fallback: null,
+        },
+      ],
+    };
+
+    const { result } = renderHook(() =>
+      useAlertTableCols({
+        presetName: "feed",
+        additionalColsToGenerate: ["labels.severity"],
+      })
+    );
+
+    renderGeneratedCell(
+      "labels.severity",
+      findColumn(result.current, "labels.severity").cell,
+      undefined
+    );
+
+    expect(screen.queryByTestId("label-badge")).toBeNull();
+  });
+
+  it("does not color an empty string value", () => {
+    mockStorageOverrides["label-color-rules"] = {
+      version: 1 as const,
+      style: "solid" as const,
+      rules: [
+        {
+          id: "r1",
+          label: "severity",
+          mode: "values" as const,
+          values: { critical: "#e5484d" },
+          fallback: "#00ff00",
+        },
+      ],
+    };
+
+    const { result } = renderHook(() =>
+      useAlertTableCols({
+        presetName: "feed",
+        additionalColsToGenerate: ["labels.severity"],
+      })
+    );
+
+    renderGeneratedCell(
+      "labels.severity",
+      findColumn(result.current, "labels.severity").cell,
+      ""
+    );
+
+    expect(screen.queryByTestId("label-badge")).toBeNull();
+  });
+});
