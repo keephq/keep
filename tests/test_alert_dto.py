@@ -307,3 +307,18 @@ def test_alert_dto_environment_explicit_value():
         environment="production",
     )
     assert alert.environment == "production"
+
+
+def test_alert_dto_assignee_is_found_when_last_received_has_a_utc_offset():
+    # Assignees are keyed by the normalized form of lastReceived (".000Z"),
+    # the same form enrichment_helpers.javascript_iso_format produces.
+    alert_dto = AlertDto(
+        id="1234",
+        name="Alert name",
+        status="firing",
+        lastReceived="2021-01-01T00:00:00+00:00",
+        source=["keep"],
+        assignees={"2021-01-01T00:00:00.000Z": "user@example.com"},
+    )
+
+    assert alert_dto.assignee == "user@example.com"
