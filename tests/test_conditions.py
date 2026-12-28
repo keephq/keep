@@ -128,6 +128,41 @@ def test_threshold_condition_percentage_values_compared_numerically():
     assert threshold_condition.apply("50%", "9%") is False
 
 
+def test_threshold_condition_percentage_over_100():
+    context_manager = ContextManager(tenant_id="mock", workflow_id=None)
+    gt_condition = ThresholdCondition(
+        context_manager=context_manager,
+        condition_type="threshold",
+        condition_name="mock",
+        condition_config={"compare_type": "gt"},
+    )
+    assert gt_condition.apply("90%", "120%") is True
+    assert gt_condition.apply("120%", "90%") is False
+    assert gt_condition.apply("100%", "150.5%") is True
+
+    lt_condition = ThresholdCondition(
+        context_manager=context_manager,
+        condition_type="threshold",
+        condition_name="mock",
+        condition_config={"compare_type": "lt"},
+    )
+    assert lt_condition.apply("90%", "120%") is False
+    assert lt_condition.apply("120%", "90%") is True
+
+    multi_condition = ThresholdCondition(
+        context_manager=context_manager,
+        condition_type="threshold",
+        condition_name="mock",
+        condition_config={"compare_type": "gt", "level": "warning, critical"},
+    )
+    assert multi_condition.apply("90%, 110%", "120%") is True
+
+    assert gt_condition._is_percentage("") is False
+    assert gt_condition._is_percentage(None) is False
+    assert gt_condition._is_percentage("%") is False
+    assert gt_condition._is_percentage("abc%") is False
+
+
 def test_threshold_condition_multithreshold():
     context_manager = ContextManager(tenant_id="mock", workflow_id=None)
     threshold_condition = ThresholdCondition(
