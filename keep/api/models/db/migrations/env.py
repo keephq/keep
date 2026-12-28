@@ -1,9 +1,11 @@
 import asyncio
 import os
+import time
 from logging.config import fileConfig
 
 from alembic import context
 from alembic.script import ScriptDirectory
+from sqlalchemy import text
 from sqlalchemy.future import Connection
 from sqlmodel import SQLModel
 
@@ -67,18 +69,66 @@ async def run_migrations_offline() -> None:
         context.run_migrations()
 
 
+# Keep in sync with c3f9a2d7e1b4 and its .sql counterpart. Session-level so it
+# survives autocommit blocks and covers the alembic_version update too.
+MIGRATION_LOCK_KEY = 3853196563404307551
+MIGRATION_LOCK_TIMEOUT_SECONDS = int(
+    os.environ.get("MIGRATION_LOCK_TIMEOUT_SECONDS", "300")
+)
+MIGRATION_LOCK_RETRY_INTERVAL_SECONDS = 0.25
+
+
+def _acquire_migration_lock(connection: Connection) -> None:
+    deadline = time.monotonic() + MIGRATION_LOCK_TIMEOUT_SECONDS
+    while True:
+        # End each attempt's transaction before sleeping. A blocking
+        # pg_advisory_lock() keeps its snapshot alive while waiting, which
+        # deadlocks with another pod's CONCURRENTLY index build waiting for
+        # old snapshots to drain.
+        with connection.begin():
+            acquired = connection.execute(
+                text("SELECT pg_try_advisory_lock(:key)"),
+                {"key": MIGRATION_LOCK_KEY},
+            ).scalar()
+
+        if acquired:
+            return
+
+        if time.monotonic() >= deadline:
+            raise TimeoutError(
+                f"Timed out after {MIGRATION_LOCK_TIMEOUT_SECONDS}s waiting for "
+                f"PostgreSQL migration advisory lock {MIGRATION_LOCK_KEY}"
+            )
+
+        time.sleep(MIGRATION_LOCK_RETRY_INTERVAL_SECONDS)
+
+
 def do_run_migrations(connection: Connection) -> None:
     """
     Run actual sync migrations.
 
     :param connection: connection to the database.
     """
-    context.configure(
-        connection=connection, target_metadata=target_metadata, render_as_batch=True
-    )
+    is_postgresql = connection.dialect.name == "postgresql"
+    if is_postgresql:
+        _acquire_migration_lock(connection)
 
-    with context.begin_transaction():
-        context.run_migrations()
+    try:
+        context.configure(
+            connection=connection,
+            target_metadata=target_metadata,
+            render_as_batch=True,
+        )
+
+        with context.begin_transaction():
+            context.run_migrations()
+    finally:
+        if is_postgresql:
+            with connection.begin():
+                connection.execute(
+                    text("SELECT pg_advisory_unlock(:key)"),
+                    {"key": MIGRATION_LOCK_KEY},
+                )
 
 
 async def run_migrations_online() -> None:
