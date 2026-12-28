@@ -36,6 +36,7 @@ from keep.api.models.db.alert import (
     Incident,
     LastAlertToIncident,
 )
+from keep.api.models.db.ai_suggestion import AISuggestion, AISuggestionType
 from keep.api.models.db.incident import IncidentSeverity, IncidentStatus
 from keep.api.models.db.mapping import MappingRule
 from keep.api.models.db.rule import CreateIncidentOn, ResolveOn, Rule
@@ -2109,3 +2110,71 @@ def test_incident_dto_is_visible_to_db():
 
     db_incident = dto.to_db_incident()
     assert db_incident.is_visible is False, "to_db_incident should preserve is_visible=False"
+
+
+@pytest.mark.parametrize("test_app", ["NO_AUTH"], indirect=True)
+@pytest.mark.parametrize(
+    "echoed_keys",
+    [
+        {},
+        {"alerts": None},
+        {"alerts": []},
+        {
+            "alerts": [{"fingerprint": "alert-1"}],
+            "name": "Suggested name",
+            "description": "Suggested summary",
+        },
+    ],
+    ids=["schema only", "null alerts", "no alerts", "echoed suggestion"],
+)
+def test_commit_ai_incident_without_echoed_keys(
+    db_session, client, test_app, create_alert, monkeypatch, echoed_keys
+):
+    """`alerts` and `name` are not in the IncidentDto schema, so they are optional."""
+    monkeypatch.setenv("OPENAI_API_KEY", "test")
+    create_alert("alert-1", AlertStatus.FIRING, datetime.utcnow(), {})
+    suggestion = AISuggestion(
+        tenant_id=SINGLE_TENANT_UUID,
+        user_id="test",
+        suggestion_input={},
+        suggestion_input_hash="hash",
+        suggestion_type=AISuggestionType.INCIDENT_SUGGESTION,
+        suggestion_content={},
+        model="test",
+    )
+    db_session.add(suggestion)
+    db_session.commit()
+
+    def commit(accepted):
+        return {
+            "accepted": accepted,
+            "original_suggestion": {},
+            "changes": {},
+            "incident": {
+                "id": str(uuid4()),
+                "user_generated_name": "DB outage",
+                "user_summary": "test",
+                "severity": "critical",
+                "status": "firing",
+                "alerts_count": 1,
+                "alert_sources": [],
+                "services": [],
+                "is_predicted": False,
+                "is_candidate": True,
+                **echoed_keys,
+            },
+        }
+
+    response = client.post(
+        f"/incidents/ai/{suggestion.id}/commit",
+        headers={"x-api-key": "some-key"},
+        json=[commit(True), commit(False)],
+    )
+
+    assert response.status_code == 202, response.text
+    (created,) = response.json()
+    assert created["user_generated_name"] == "DB outage"
+    incidents, total = get_last_incidents(SINGLE_TENANT_UUID, with_alerts=True)
+    assert total == 1
+    assert len(incidents[0].alerts) == len(echoed_keys.get("alerts") or [])
+    assert incidents[0].generated_summary == echoed_keys.get("description")
