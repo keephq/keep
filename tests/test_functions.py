@@ -1321,3 +1321,29 @@ def test_is_business_hours_reads_an_offsetless_string_as_utc(host_timezone):
     Read as New York local time the same string is 23:00 UTC, which is outside.
     """
     assert functions.is_business_hours("2024-01-01T18:00:00") is True
+
+
+def test_datetime_compare_accepts_string_arguments():
+    """The documented example passes two ISO strings."""
+    assert (
+        functions.datetime_compare("2024-01-01T10:00:00", "2024-01-01T00:00:00")
+        == 10.0
+    )
+    assert (
+        functions.datetime_compare("2024-01-01T00:00:00Z", "2024-01-01T01:30:00Z")
+        == -1.5
+    )
+
+
+def test_datetime_compare_mixes_strings_and_datetimes():
+    t1 = datetime.datetime(2024, 1, 1, 12, 0)
+    assert functions.datetime_compare(t1, "2024-01-01T10:00:00Z") == 2.0
+    assert functions.datetime_compare("not a date", t1) == 0
+
+
+def test_datetime_compare_rendered_from_template(context_manager):
+    iohandler = IOHandler(context_manager)
+    result = iohandler.render(
+        'keep.datetime_compare("2024-01-01T10:00:00", "2024-01-01T00:00:00")'
+    )
+    assert result == "10.0"
