@@ -244,7 +244,14 @@ class ServicenowProvider(BaseTopologyProvider, BaseIncidentProvider):
 
             if response.ok:
                 roles = response.json()
-                roles_names = [role.get("name") for role in roles.get("result")]
+                # Table API responses use a list under "result". A 200 with a
+                # missing, null, or non-list result must not raise TypeError.
+                result = roles.get("result") if isinstance(roles, dict) else None
+                if not isinstance(result, list):
+                    result = []
+                roles_names = [
+                    role.get("name") for role in result if isinstance(role, dict)
+                ]
                 if "itil" in roles_names:
                     self.logger.info("User has ITIL role")
                     scopes = {
