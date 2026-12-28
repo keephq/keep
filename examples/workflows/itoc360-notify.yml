@@ -1,0 +1,17 @@
+workflow:
+  id: itoc360-notify
+  name: Send alerts to ITOC360
+  description: Forward firing and resolved alerts to ITOC360, using the alert fingerprint as the deduplication key.
+  triggers:
+    - type: alert
+  actions:
+    - name: itoc360-alert
+      provider:
+        type: itoc360
+        config: "{{ providers.itoc360 }}"
+        with:
+          id: "{{ alert.fingerprint }}"
+          title: "{{ alert.name }}"
+          message: "{{ alert.description }}"
+          severity: "{{ alert.severity }}"
+          status: "{{ alert.status }}"

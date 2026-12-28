@@ -1,0 +1,34 @@
+{/* This snippet is automatically generated using scripts/docs_render_provider_snippets.py
+Do not edit it manually, as it will be overwritten */}
+
+## Authentication
+This provider requires authentication.
+- **source_token**: ITOC360 source token (required: True, sensitive: True)
+- **base_url**: ITOC360 API base URL (required: False, sensitive: False)
+
+
+## In workflows
+
+This provider can be used in workflows.
+
+
+
+As "action" to make changes or update data, example:
+```yaml
+actions:
+    - name: Query itoc360
+      provider: itoc360
+      config: "{{ provider.my_provider_name }}"
+      with:
+        id: {value}  # Deduplication key; send the same id with status resolve to close the alert
+        title: {value}  # Alert title
+        message: {value}  # Alert message
+        severity: {value}  # Keep severity (critical, high, warning, info, low) or ITOC360 severity (critical, high, medium, low)
+        status: {value}  # trigger or resolve (Keep's firing and resolved are also accepted)
+```
+
+
+
+
+Check the following workflow example:
+- [itoc360-notify.yml](https://github.com/keephq/keep/blob/main/examples/workflows/itoc360-notify.yml)

@@ -195,6 +195,7 @@
             "providers/documentation/ilert-provider",
             "providers/documentation/incidentio-provider",
             "providers/documentation/incidentmanager-provider",
+            "providers/documentation/itoc360-provider",
             "providers/documentation/jira-on-prem-provider",
             "providers/documentation/jira-provider",
             "providers/documentation/kafka-provider",
