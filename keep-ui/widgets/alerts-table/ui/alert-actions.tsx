@@ -12,9 +12,11 @@ import { Table } from "@tanstack/react-table";
 
 import { useRevalidateMultiple } from "@/shared/lib/state-utils";
 import { useConfig } from "@/utils/hooks/useConfig";
-import { XMarkIcon } from "@heroicons/react/24/outline";
+import { UserPlusIcon, XMarkIcon } from "@heroicons/react/24/outline";
 import { ChevronDoubleRightIcon } from "@heroicons/react/24/solid";
 import { AlertChangeStatusModal } from "@/features/alerts/alert-change-status/ui/alert-change-status-modal";
+
+import { selfAssignAlerts } from "../lib/self-assign-alerts";
 
 interface Props {
   selectedAlertsFingerprints: string[];
@@ -44,7 +46,11 @@ export default function AlertActions({
   const { data: config } = useConfig();
   const revalidateMultiple = useRevalidateMultiple();
   const presetsMutator = () => revalidateMultiple(["/preset"]);
-  const [modalAlert, setModalAlert] = useState<AlertDto | AlertDto[] | null>(null);
+  const [modalAlert, setModalAlert] = useState<AlertDto | AlertDto[] | null>(
+    null
+  );
+
+  const [isAssigning, setIsAssigning] = useState(false);
 
   // TODO: refactor
   const searchParams = useSearchParams();
@@ -55,6 +61,50 @@ export default function AlertActions({
   const selectedAlerts = table
     .getSelectedRowModel()
     .rows.map((row) => row.original);
+
+  // Rows selected on another server-side page may not be available locally.
+  const canSelfAssign =
+    selectedAlerts.length > 0 &&
+    selectedAlerts.length === selectedAlertsFingerprints.length;
+
+  async function handleSelfAssign() {
+    if (
+      isAssigning ||
+      !canSelfAssign ||
+      !confirm(
+        `Assign ${selectedAlerts.length} selected alert(s) to yourself? This may replace existing assignees and cannot be undone from the alert menu.`
+      )
+    ) {
+      return;
+    }
+
+    setIsAssigning(true);
+    try {
+      const { succeeded, failed } = await selfAssignAlerts(api, selectedAlerts);
+
+      // Keep unsuccessful alerts selected so the user can retry only those.
+      table.setRowSelection((previous) => {
+        const next = { ...previous };
+        for (const fingerprint of succeeded) {
+          delete next[fingerprint];
+        }
+        return next;
+      });
+
+      if (failed.length) {
+        toast.error(
+          `Assigned ${succeeded.length} alert(s); failed to assign ${failed.length}.`
+        );
+      } else {
+        toast.success(`Assigned ${succeeded.length} alert(s) to yourself.`);
+      }
+      if (succeeded.length) {
+        mutateAlerts?.();
+      }
+    } finally {
+      setIsAssigning(false);
+    }
+  }
 
   async function addOrUpdatePreset() {
     const newPresetName = prompt("Enter new preset name");
@@ -137,6 +187,21 @@ export default function AlertActions({
         }}
       >
         Change status of {selectedAlertsFingerprints.length} alert(s)
+      </Button>
+      <Button
+        icon={UserPlusIcon}
+        size="xs"
+        color="blue"
+        disabled={!canSelfAssign || isAssigning}
+        loading={isAssigning}
+        onClick={handleSelfAssign}
+        tooltip={
+          canSelfAssign
+            ? "Assign selected alerts to yourself"
+            : "All selected alerts must be on the current page"
+        }
+      >
+        Self-assign {selectedAlertsFingerprints.length} alert(s)
       </Button>
       {modalAlert && (
         <AlertChangeStatusModal
