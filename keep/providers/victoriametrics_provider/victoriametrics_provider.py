@@ -4,6 +4,7 @@ VictoriametricsProvider is a class that allows to install webhooks and get alert
 
 import dataclasses
 import datetime
+import typing
 
 import pydantic
 import requests
@@ -13,6 +14,7 @@ from keep.api.models.alert import AlertDto, AlertSeverity, AlertStatus
 from keep.contextmanager.contextmanager import ContextManager
 from keep.providers.base.base_provider import BaseProvider
 from keep.providers.models.provider_config import ProviderConfig, ProviderScope
+from keep.providers.models.provider_method import ProviderMethod
 from keep.validation.fields import UrlPort
 
 
@@ -198,6 +200,19 @@ receivers:
             alias="Connect to the client",
         ),
     ]
+    PROVIDER_METHODS = [
+        ProviderMethod(
+            name="Query metrics",
+            func_name="query_metrics",
+            scopes=["connected"],
+            description=(
+                "Run an instant PromQL query or a range query against the "
+                "VictoriaMetrics backend. Use query_type=query_range with start, "
+                "end, and step for a time range."
+            ),
+            type="view",
+        )
+    ]
     PROVIDER_CATEGORY = ["Monitoring"]
     DEFAULT_TIMEOUT = (10, 30)
     SEVERITIES_MAP = {
@@ -304,6 +319,32 @@ receivers:
 
         if not vmalert_configured and not vmbackend_configured:
             raise Exception("At least one of VMAlert or VM Backend must be configured")
+
+    def query_metrics(
+        self,
+        query: str,
+        query_type: typing.Literal["query", "query_range"] = "query",
+        start: str = "",
+        end: str = "",
+        step: str = "",
+    ) -> dict | list[dict]:
+        """Run an instant or range query against the VictoriaMetrics backend."""
+        if not query.strip():
+            raise ValueError("query must not be empty")
+        if query_type not in ("query", "query_range"):
+            raise ValueError("query_type must be 'query' or 'query_range'")
+        if query_type == "query_range" and not all((start, end, step)):
+            raise ValueError(
+                "start, end, and step are required for query_type=query_range"
+            )
+
+        return self._query(
+            query=query,
+            queryType=query_type,
+            start=start,
+            end=end,
+            step=step,
+        )
 
     @property
     def vmalert_enabled(self) -> bool:
