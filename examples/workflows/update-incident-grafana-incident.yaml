@@ -16,7 +16,7 @@ workflow:
         config: "{{ providers.openai }}"
         with:
           prompt: You received such an incident {{incident}}, generate title
-          model: gpt-4o-mini
+          model: gpt-6-luna
           structured_output_format:
             type: json_schema
             json_schema:

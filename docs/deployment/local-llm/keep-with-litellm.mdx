@@ -52,10 +52,12 @@ This command will start the LiteLLM proxy in a Docker container, exposing it on 
 | **OPEN_AI_ORGANIZATION_ID** | Organization ID for OpenAI/LiteLLM services |   Yes    |     None      |       Valid organization ID string        |
 |     **OPEN_AI_API_KEY**     |     API key for OpenAI/LiteLLM services     |   Yes    |     None      |           Valid API key string            |
 |     **OPENAI_BASE_URL**     |       Base URL for the LiteLLM proxy        |   Yes    |     None      | Valid URL (e.g., "http://localhost:4000") |
+|    **OPENAI_MODEL_NAME**    |   Model name that Keep sends to the proxy   |    No    | "gpt-6-luna" (backend), "gpt-4o" (frontend) | Model name that the proxy serves |
 
 <Note>
   These environment variables should be set on both Keep **frontend** and
-  **backend**.
+  **backend**. Workflow steps that use the OpenAI provider don't read
+  `OPENAI_MODEL_NAME`. Set `model` in the step instead.
 </Note>
 
 ## Additional Resources

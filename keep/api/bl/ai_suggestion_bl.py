@@ -462,7 +462,7 @@ class AISuggestionBl:
                     },
                 },
             },
-            **get_ai_temperature_kwargs(0.2),
+            **get_ai_temperature_kwargs(0.2, OPENAI_MODEL_NAME),
         )
 
     def _process_incidents(

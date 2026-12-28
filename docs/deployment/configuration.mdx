@@ -227,7 +227,7 @@ The authenticated entity will have:
 |           Env var           |                      Purpose                       | Required |    Default Value    |                        Valid options                         | Backend/Frontend |
 | :-------------------------: | :------------------------------------------------: | :------: | :-----------------: | :----------------------------------------------------------: | :--------------: |
 |     **OPENAI_API_KEY**      |            API key for OpenAI services             |    No    |        None         |                     Valid OpenAI API key                     |       Both       |
-|    **OPENAI_MODEL_NAME**    |       Model name to use for OpenAI requests        |    No    | "gpt-4o-2024-08-06" | Valid OpenAI model name (e.g., "gpt-4o", "gpt-4o-mini", ...) |       Both       |
+|    **OPENAI_MODEL_NAME**    |       Model name to use for OpenAI requests        |    No    | "gpt-6-luna" (backend), "gpt-4o" (frontend) |      Valid OpenAI model name (e.g., "gpt-6-luna", ...)       |       Both       |
 | **OPEN_AI_ORGANIZATION_ID** |        Organization ID for OpenAI services         |    No    |        None         |                 Valid OpenAI organization ID                 |       Both       |
 |     **OPENAI_BASE_URL**     | Base URL for OpenAI API (useful for LiteLLM proxy) |    No    |        None         |          Valid URL (e.g., "http://localhost:4000")           |       Both       |
 | **KEEP_AI_DISABLE_TEMPERATURE** | Omit the `temperature` parameter from AI requests (some models, e.g. reasoning models, only accept the default and reject explicit values) |    No    |        false        |                       true / false                       |     Backend      |
@@ -236,6 +236,12 @@ The authenticated entity will have:
   For various different LLM based features, we also require to set these
   environment variables for Keep's frontend too.
 </Tip>
+
+<Note>
+  Don't set `OPENAI_MODEL_NAME` to `gpt-6-luna` on the frontend. The AI assistant
+  there sends tools, and OpenAI accepts tools for this model on Chat Completions
+  only with `reasoning_effort` set to `none`, which the assistant doesn't send.
+</Note>
 
 ### Posthog
 
