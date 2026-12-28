@@ -8,11 +8,17 @@ import { MdModeEdit } from "react-icons/md";
 
 interface EnrichmentEditableFieldProps {
   name?: string;
-  value: string | string[];
+  value: unknown;
   onUpdate: (fieldName: string, newValue: string | string[]) => void;
   onDelete?: (fieldName: string) => void;
   children?: React.ReactNode;
 }
+
+const isStringArray = (value: unknown): value is string[] =>
+  Array.isArray(value) && value.every((item) => typeof item === "string");
+
+const isEditableValue = (value: unknown): value is string | string[] =>
+  typeof value === "string" || isStringArray(value);
 
 export const EnrichmentEditableField = ({
   name,
@@ -25,20 +31,28 @@ export const EnrichmentEditableField = ({
 
   const [editMode, setEditMode] = useState(false);
   const [stringedValue, setStringedValue] = useState(
-    Array.isArray(value) ? value.join(", ") : value.toString()
+    isStringArray(value)
+      ? value.join(", ")
+      : typeof value === "string"
+        ? value
+        : ""
   );
   const [fieldName, setFieldName] = useState<string>(name || "");
   const [fieldNameError, setFieldNameError] = useState<boolean>(false);
   const [valueError, setValueError] = useState<boolean>(false);
 
   const handleSave = async () => {
-    const newValue = Array.isArray(value)
+    const newValue = isStringArray(value)
       ? stringedValue.split(",").map((s) => s.trim())
-      : stringedValue.toString().trim();
+      : stringedValue.trim();
 
-    if (Array.isArray(newValue) && xor(value, newValue).length === 0) {
+    if (
+      isStringArray(value) &&
+      isStringArray(newValue) &&
+      xor(value, newValue).length === 0
+    ) {
       return;
-    } else if (value == newValue) {
+    } else if (value === newValue) {
       return;
     }
 
@@ -63,7 +77,13 @@ export const EnrichmentEditableField = ({
   };
 
   const resetForm = () => {
-    setStringedValue(Array.isArray(value) ? value.join(", ") : value);
+    setStringedValue(
+      isStringArray(value)
+        ? value.join(", ")
+        : typeof value === "string"
+          ? value
+          : ""
+    );
     setFieldName(name || "");
   };
 
@@ -82,6 +102,16 @@ export const EnrichmentEditableField = ({
     setValueError(e.target.value === "");
     setStringedValue(e.target.value);
   };
+
+  if (value !== null && value !== undefined && !isEditableValue(value)) {
+    return (
+      <pre className="overflow-x-auto whitespace-pre-wrap break-words rounded bg-slate-50 p-2 text-sm">
+        {JSON.stringify(value, null, 2)}
+      </pre>
+    );
+  }
+
+  const editableValue = isEditableValue(value) ? value : "";
 
   if (editMode) {
     return (
@@ -127,10 +157,10 @@ export const EnrichmentEditableField = ({
         <div className="flex flex-wrap gap-1 group items-center">
           {children
             ? children
-            : value != null && value.length > 0
-              ? !Array.isArray(value)
-                ? value
-                : value.map((item: string) => (
+            : editableValue.length > 0
+              ? !Array.isArray(editableValue)
+                ? editableValue
+                : editableValue.map((item: string) => (
                     <Badge
                       key={item}
                       color="orange"
