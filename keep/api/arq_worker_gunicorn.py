@@ -22,6 +22,7 @@ from keep.api.consts import (
 )
 from keep.api.core.config import config
 from keep.api.core.db import dispose_session
+from keep.api.middlewares import TraceIDMiddleware
 from keep.workflowmanager.workflowmanager import WorkflowManager
 
 # Load environment variables
@@ -355,6 +356,7 @@ def create_app():
             headers={"Content-Type": "text/plain"},
         )
 
+    app.add_middleware(TraceIDMiddleware)
     if config("KEEP_OTEL_ENABLED", default="true", cast=bool):
         keep.api.observability.setup(app)
 

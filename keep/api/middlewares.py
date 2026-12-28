@@ -1,10 +1,12 @@
 import logging
 import os
 import time
+import uuid
 from importlib import metadata
 
 import jwt
 from fastapi import Request
+from opentelemetry import trace
 from starlette.middleware.base import BaseHTTPMiddleware
 
 from keep.api.core.config import config
@@ -40,6 +42,24 @@ def _extract_identity(request: Request, attribute="email") -> str:
         return "anonymous"
     except Exception:
         return "anonymous"
+
+
+class TraceIDMiddleware(BaseHTTPMiddleware):
+    """
+    Add a trace id to each request, so it can be traced through the system
+    and in the exception handler.
+
+    Routes rely on request.state.trace_id, so this must be registered even when
+    OpenTelemetry is disabled. Without an active span, a random id is used.
+    """
+
+    async def dispatch(self, request: Request, call_next):
+        span_context = trace.get_current_span().get_span_context()
+        if span_context.is_valid:
+            request.state.trace_id = format(span_context.trace_id, "032x")
+        else:
+            request.state.trace_id = uuid.uuid4().hex
+        return await call_next(request)
 
 
 class LoggingMiddleware(BaseHTTPMiddleware):
