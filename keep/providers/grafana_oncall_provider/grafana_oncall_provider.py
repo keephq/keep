@@ -125,7 +125,7 @@ class GrafanaOncallProvider(BaseProvider):
         if "integrations/v1/" in urlsplit(existing_integration_link).path:
             self.config.authentication["oncall_integration_link"] = existing_integration_link
         else:
-            Exception("Error creating the integration link, the URL is not OnCall formatted.")
+            raise Exception("Error creating the integration link, the URL is not OnCall formatted.")
 
 
     def _notify(
