@@ -2195,19 +2195,6 @@ def save_workflow_results(tenant_id, workflow_execution_id, workflow_results):
         session.commit()
 
 
-def get_workflow_by_name(tenant_id, workflow_name):
-    with Session(engine) as session:
-        workflow = session.exec(
-            select(Workflow)
-            .where(Workflow.tenant_id == tenant_id)
-            .where(Workflow.name == workflow_name)
-            .where(Workflow.is_deleted == False)
-            .where(Workflow.is_test == False)
-        ).first()
-
-        return workflow
-
-
 def get_previous_execution_id(tenant_id, workflow_id, workflow_execution_id):
     with Session(engine) as session:
         previous_execution = session.exec(
