@@ -455,6 +455,40 @@ class TestNotifyUpdate:
                 )
 
 
+class TestNotifySignatureAndUpdateDispatch:
+    """Tests for explicit ticket_id and fingerprint parameters on _notify."""
+
+    def test_notify_signature_exposes_ticket_id_and_fingerprint(self):
+        import inspect
+
+        sig = inspect.signature(ServicenowProvider._notify)
+        assert "ticket_id" in sig.parameters
+        assert "fingerprint" in sig.parameters
+        assert sig.parameters["ticket_id"].default is None
+        assert sig.parameters["fingerprint"].default is None
+
+    def test_notify_dispatches_to_notify_update_with_explicit_params(
+        self, servicenow_provider
+    ):
+        with patch.object(
+            servicenow_provider, "_notify_update", return_value={"sys_id": "abc123"}
+        ) as mock_update:
+            result = servicenow_provider._notify(
+                "incident", ticket_id="abc123", fingerprint="fp-1"
+            )
+
+        mock_update.assert_called_once_with("incident", "abc123", "fp-1")
+        assert result == {"sys_id": "abc123"}
+
+    def test_notify_raises_when_ticket_id_given_without_fingerprint(
+        self, servicenow_provider
+    ):
+        from keep.exceptions.provider_exception import ProviderException
+
+        with pytest.raises(ProviderException, match="Fingerprint is required"):
+            servicenow_provider._notify("incident", ticket_id="abc123")
+
+
 class TestPullTopologyFields:
     """Regression test for the missing comma in the CMDB fields list."""
 
