@@ -6,6 +6,7 @@ import { usePathname } from "next/navigation";
 import { Trashcan } from "@/components/icons";
 import clsx from "clsx";
 import { ShortNumber } from "./ui";
+import { useI18n } from "@/shared/lib/i18n";
 
 type LinkWithIconProps = {
   children: ReactNode;
@@ -39,6 +40,7 @@ export const LinkWithIcon = ({
   onIconClick,
   ...restOfLinkProps
 }: LinkWithIconProps) => {
+  const { t } = useI18n();
   const pathname = usePathname();
   const [isHovered, setIsHovered] = useState(false);
   const isActive = isExact
@@ -130,7 +132,7 @@ export const LinkWithIcon = ({
         )}
         {isBeta && (
           <Badge color="orange" size="xs" className="ml-1">
-            Beta
+            {t("common.beta")}
           </Badge>
         )}
         {isDeletable && onDelete && (

@@ -20,6 +20,7 @@ import {
 } from "@tanstack/react-table";
 import { MdRemoveCircle, MdModeEdit, MdPlayArrow } from "react-icons/md";
 import { useMappings } from "utils/hooks/useMappingRules";
+import { useI18n } from "@/shared/lib/i18n";
 import { toast } from "react-toastify";
 import { useApi } from "@/shared/lib/hooks/useApi";
 import { showErrorToast, Tooltip } from "@/shared/ui";
@@ -83,6 +84,7 @@ const formattedMatchers = (matchers: string[][]) => {
 };
 
 export default function RulesTable({ mappings, editCallback }: Props) {
+  const { t } = useI18n();
   const api = useApi();
   const { mutate } = useMappings();
   const router = useRouter();
@@ -90,7 +92,7 @@ export default function RulesTable({ mappings, editCallback }: Props) {
 
   const columns = [
     columnHelper.accessor("name", {
-      header: "Name",
+      header: t("mapping.name"),
       cell: (context) => {
         return (
           <div className="flex items-center space-x-2">
@@ -100,22 +102,22 @@ export default function RulesTable({ mappings, editCallback }: Props) {
       },
     }),
     columnHelper.accessor("description", {
-      header: "Description",
+      header: t("mapping.description"),
       cell: (info) => info.getValue(),
     }),
     columnHelper.display({
       id: "priority",
-      header: "Priority",
+      header: t("mapping.priority"),
       cell: (context) => context.row.original.priority,
     }),
     columnHelper.display({
       id: "matchers",
-      header: "Matchers",
+      header: t("mapping.matchers"),
       cell: (context) => formattedMatchers(context.row.original.matchers),
     }),
     columnHelper.display({
       id: "attributes",
-      header: "Enriched With",
+      header: t("mapping.enrichedWith"),
       cell: (context) => (
         <div className="flex flex-wrap gap-1">
           {context.row.original.attributes?.map((attr) => (

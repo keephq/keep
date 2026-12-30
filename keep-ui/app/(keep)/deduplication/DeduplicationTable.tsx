@@ -1,3 +1,4 @@
+import { useI18n } from "@/shared/lib/i18n";
 import React, { useEffect, useMemo, useState } from "react";
 import {
   Button,
@@ -63,6 +64,7 @@ export const DeduplicationTable: React.FC<DeduplicationTableProps> = ({
 
   let selectedId = searchParams ? searchParams.get("id") : null;
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
+  const { t } = useI18n();
   const [selectedDeduplicationRule, setSelectedDeduplicationRule] =
     useState<DeduplicationRule | null>(null);
 
@@ -155,7 +157,7 @@ export const DeduplicationTable: React.FC<DeduplicationTableProps> = ({
         ),
       }),
       columnHelper.accessor("description", {
-        header: "Description",
+        header: t("deduplication.description"),
         cell: (info) => {
           const matchingProvider = providers.installed_providers.find(
             (provider) => provider.id === info.row.original.provider_id
@@ -192,7 +194,7 @@ export const DeduplicationTable: React.FC<DeduplicationTableProps> = ({
         },
       }),
       columnHelper.accessor("ingested", {
-        header: "Ingested",
+        header: t("deduplication.ingested"),
         cell: (info) => (
           <div className="min-w-16 text-right">{info.getValue() || 0}</div>
         ),
@@ -201,7 +203,7 @@ export const DeduplicationTable: React.FC<DeduplicationTableProps> = ({
         },
       }),
       columnHelper.accessor("dedup_ratio", {
-        header: "Dedup Ratio",
+        header: t("deduplication.dedupRatio"),
         cell: (info) => {
           let formattedValue;
           if (info.row.original.ingested === 0) {
@@ -217,7 +219,7 @@ export const DeduplicationTable: React.FC<DeduplicationTableProps> = ({
         },
       }),
       columnHelper.accessor("distribution", {
-        header: "Distribution",
+        header: t("deduplication.distribution"),
         cell: (info) => {
           const rawData = info.getValue();
           const maxNumber = Math.max(...rawData.map((item) => item.number));
@@ -243,7 +245,7 @@ export const DeduplicationTable: React.FC<DeduplicationTableProps> = ({
         },
       }),
       columnHelper.accessor("fingerprint_fields", {
-        header: "Fields",
+        header: t("deduplication.fields"),
         cell: (info) => {
           const fields = info.getValue();
           const ignoreFields = info.row.original.ignore_fields;
@@ -299,7 +301,7 @@ export const DeduplicationTable: React.FC<DeduplicationTableProps> = ({
         ),
       }),
     ],
-    []
+    [t]
   );
 
   const table = useReactTable({
@@ -328,13 +330,13 @@ export const DeduplicationTable: React.FC<DeduplicationTableProps> = ({
       <div className="flex items-center justify-between">
         <div>
           <PageTitle>
-            Deduplication Rules{" "}
+            {t("deduplication.title")}{" "}
             <span className="text-gray-400">
               ({deduplicationRules?.length})
             </span>
           </PageTitle>
           <PageSubtitle>
-            Set up rules to deduplicate similar alerts
+            {t("deduplication.subtitle")}
           </PageSubtitle>
         </div>
         <Button
@@ -347,7 +349,7 @@ export const DeduplicationTable: React.FC<DeduplicationTableProps> = ({
           variant="primary"
           size="md"
         >
-          Create Deduplication Rule
+          {t("deduplication.createRule")}
         </Button>
       </div>
       <Card className="p-0">

@@ -14,6 +14,7 @@ import UserAvatar from "./UserAvatar";
 import { useSignOut } from "@/shared/lib/hooks/useSignOut";
 import { FaSlack } from "react-icons/fa";
 import { ThemeControl } from "@/shared/ui";
+import { LanguageControl, useI18n } from "@/shared/lib/i18n";
 import { HiOutlineDocumentText } from "react-icons/hi2";
 import { ChangePasswordModal } from "./ChangePasswordModal";
 
@@ -24,6 +25,7 @@ type UserDropdownProps = {
 };
 
 const UserDropdown = ({ session }: UserDropdownProps) => {
+  const { t } = useI18n();
   const { data: configData } = useConfig();
   const signOut = useSignOut();
   const [isChangePasswordOpen, setIsChangePasswordOpen] = useState(false);
@@ -66,7 +68,7 @@ const UserDropdown = ({ session }: UserDropdownProps) => {
                 href="/settings"
                 className="ui-active:bg-orange-400 ui-active:text-white ui-not-active:text-gray-900 group flex w-full items-center rounded-md px-2 py-2 text-sm"
               >
-                Settings
+                {t("nav.settings")}
               </Menu.Item>
             </li>
           )}
@@ -77,7 +79,7 @@ const UserDropdown = ({ session }: UserDropdownProps) => {
                 className="ui-active:bg-orange-400 ui-active:text-white ui-not-active:text-gray-900 group flex w-full items-center rounded-md px-2 py-2 text-sm"
                 onClick={() => setIsChangePasswordOpen(true)}
               >
-                Change Password
+                {t("nav.changePassword")}
               </Menu.Item>
             </li>
           )}
@@ -88,7 +90,7 @@ const UserDropdown = ({ session }: UserDropdownProps) => {
                 className="ui-active:bg-orange-400 ui-active:text-white ui-not-active:text-gray-900 group flex w-full items-center rounded-md px-2 py-2 text-sm"
                 onClick={signOut}
               >
-                Sign out
+                {t("nav.signOut")}
               </Menu.Item>
             </li>
           )}
@@ -109,6 +111,7 @@ type UserInfoProps = {
 };
 
 export const UserInfo = ({ session }: UserInfoProps) => {
+  const { t } = useI18n();
   const { data: config } = useConfig();
 
   const docsUrl = config?.KEEP_DOCS_URL || "https://docs.keephq.dev";
@@ -118,7 +121,7 @@ export const UserInfo = ({ session }: UserInfoProps) => {
       <ul className="space-y-2 p-2">
         <li>
           <LinkWithIcon href="/providers" icon={VscDebugDisconnect}>
-            <Subtitle className="text-xs">Providers</Subtitle>
+            <Subtitle className="text-xs">{t("nav.providers")}</Subtitle>
           </LinkWithIcon>
         </li>
         <li className="flex text-xs items-center gap-2">
@@ -128,7 +131,7 @@ export const UserInfo = ({ session }: UserInfoProps) => {
             className="w-auto pr-3.5"
             target="_blank"
           >
-            Slack
+            {t("nav.slack")}
           </LinkWithIcon>
           <LinkWithIcon
             icon={HiOutlineDocumentText}
@@ -137,11 +140,12 @@ export const UserInfo = ({ session }: UserInfoProps) => {
             className="w-auto px-3.5"
             target="_blank"
           >
-            Docs
+            {t("nav.docs")}
           </LinkWithIcon>
         </li>
         <div className="flex items-center gap-2">
           {session && <UserDropdown session={session} />}
+          <LanguageControl className="text-sm size-10 flex-shrink-0 flex items-center justify-center font-medium rounded-lg focus:ring focus:ring-orange-300 hover:!bg-stone-200/50" />
           <ThemeControl className="text-sm size-10 flex-shrink-0 flex items-center justify-center font-medium rounded-lg focus:ring focus:ring-orange-300 hover:!bg-stone-200/50" />
         </div>
       </ul>

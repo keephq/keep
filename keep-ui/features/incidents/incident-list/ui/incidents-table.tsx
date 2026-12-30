@@ -22,6 +22,7 @@ import { IncidentDropdownMenu } from "./incident-dropdown-menu";
 import clsx from "clsx";
 import { IncidentChangeStatusSelect } from "features/incidents/change-incident-status";
 import { useIncidentActions } from "@/entities/incidents/model";
+import { useI18n } from "@/shared/lib/i18n";
 import { getIncidentName } from "@/entities/incidents/lib/utils";
 import {
   DateTimeField,
@@ -112,6 +113,7 @@ export default function IncidentsTable({
   setSorting,
   editCallback,
 }: Props) {
+  const { t } = useI18n();
   const { bulkDeleteIncidents } = useIncidentActions();
   const [expanded, setExpanded] = useState<ExpandedState>({});
 
@@ -170,7 +172,7 @@ export default function IncidentsTable({
     }),
     columnHelper.display({
       id: "status",
-      header: "Status",
+      header: t("incidentsTable.status"),
       cell: ({ row }) => (
         <IncidentChangeStatusSelect
           incidentId={row.original.id}
@@ -180,7 +182,7 @@ export default function IncidentsTable({
     }),
     columnHelper.display({
       id: "name",
-      header: "Incident",
+      header: t("incidentsTable.incident"),
       cell: ({ row }) => {
         const summary =
           row.original.user_summary || row.original.generated_summary;
@@ -209,11 +211,11 @@ export default function IncidentsTable({
     }),
     columnHelper.accessor("alerts_count", {
       id: "alerts_count",
-      header: "Alerts",
+      header: t("incidentsTable.alerts"),
     }),
     columnHelper.display({
       id: "alert_sources",
-      header: "Sources",
+      header: t("incidentsTable.sources"),
       cell: ({ row }) =>
         row.original.alert_sources.map((alert_source, index) => (
           <DynamicImageProviderIcon
@@ -234,7 +236,7 @@ export default function IncidentsTable({
     }),
     columnHelper.display({
       id: "services",
-      header: "Involved Services",
+      header: t("incidentsTable.involvedServices"),
       cell: ({ row }) => {
         const maxServices = 2;
         const notNullServices = row.original.services.filter(
@@ -259,14 +261,14 @@ export default function IncidentsTable({
     }),
     columnHelper.display({
       id: "assignee",
-      header: "Assignee",
+      header: t("incidentsTable.assignee"),
       cell: ({ row }) => (
         <UserStatefulAvatar email={row.original.assignee} size="xs" />
       ),
     }),
     columnHelper.accessor("creation_time", {
       id: "creation_time",
-      header: "Created At",
+      header: t("incidentsTable.createdAt"),
       cell: ({ row }) => <DateTimeField date={row.original.creation_time} />,
     }),
     columnHelper.display({

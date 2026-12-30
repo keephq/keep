@@ -5,6 +5,7 @@ import { capitalize } from "@/utils/helpers";
 import { Severity } from "@/entities/incidents/model/models";
 import { getIncidentSeverityIconAndColor } from "@/entities/incidents/lib/utils";
 import { Icon } from "@tremor/react";
+import { useI18n } from "@/shared/lib/i18n";
 
 const customClassNames: ClassNamesConfig<any, false, any> = {
   container: () => "inline-flex",
@@ -34,32 +35,45 @@ type Props = {
 };
 
 export function IncidentSeveritySelect({ value, onChange, className }: Props) {
+  const { t } = useI18n();
   // Use a portal to render the menu outside the table container with overflow: hidden
   const menuPortalTarget = useRef<HTMLElement | null>(null);
   useEffect(() => {
     menuPortalTarget.current = document.body;
   }, []);
 
+  const severityLabels: Record<string, string> = useMemo(
+    () => ({
+      critical: t("severity.critical"),
+      high: t("severity.high"),
+      warning: t("severity.warning"),
+      info: t("severity.info"),
+      low: t("severity.low"),
+    }),
+    [t]
+  );
+
   const severityOptions = useMemo(
     () =>
       Object.values(Severity).map((severity) => {
         const { icon, color } = getIncidentSeverityIconAndColor(severity);
+        const labelText = severityLabels[severity] || capitalize(severity);
         return {
           value: severity,
           label: (
             <div className="flex items-center">
               <Icon
                 icon={icon}
-                tooltip={capitalize(severity)}
+                tooltip={labelText}
                 color={color}
                 className="w-4 h-4 mr-2"
               />
-              <span>{capitalize(severity)}</span>
+              <span>{labelText}</span>
             </div>
           ),
         };
       }),
-    []
+    [severityLabels]
   );
 
   const handleChange = useCallback(
@@ -79,7 +93,7 @@ export function IncidentSeveritySelect({ value, onChange, className }: Props) {
       options={severityOptions}
       value={selectedOption}
       onChange={handleChange}
-      placeholder="Severity"
+      placeholder={t("common.severity")}
       classNames={customClassNames}
       menuPortalTarget={menuPortalTarget.current}
       menuPosition="fixed"

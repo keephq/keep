@@ -6,13 +6,16 @@ import { RiSparkling2Line } from "react-icons/ri";
 
 import { useEffect, useState } from "react";
 import { usePollAILogs } from "utils/hooks/useAI";
+import { useI18n } from "@/shared/lib/i18n";
 
 export const AILink = () => {
+  const { t } = useI18n();
   const [text, setText] = useState("");
-  const [newText, setNewText] = useState("AI Plugins");
+  const [isIterated, setIsIterated] = useState(false);
+  const newText = isIterated ? t("nav.aiIterated") : t("nav.aiPlugins");
 
   const mutateAILogs = (logs: any) => {
-    setNewText("AI iterated 🎉");
+    setIsIterated(true);
   };
 
   usePollAILogs(mutateAILogs);

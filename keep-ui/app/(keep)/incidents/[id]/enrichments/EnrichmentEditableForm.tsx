@@ -6,6 +6,7 @@ import {map, some, startCase} from "lodash";
 import {FiSave, FiTrash2, FiX} from "react-icons/fi";
 import Modal from "@/components/ui/Modal";
 import {FieldHeader} from "@/shared/ui";
+import {useI18n} from "@/shared/lib/i18n";
 
 interface EnrichmentEditableFormProps {
   fields: Record<string, string>;
@@ -17,6 +18,7 @@ interface EnrichmentEditableFormProps {
 
 export const EnrichmentEditableForm = ({fields, title, onUpdate, onDelete, children}: EnrichmentEditableFormProps) => {
 
+  const { t } = useI18n();
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [newFields, setNewFields] = useState<Record<string, string>>(fields);
 
@@ -54,7 +56,7 @@ export const EnrichmentEditableForm = ({fields, title, onUpdate, onDelete, child
       <Button
         variant="light"
         className="text-gray-500 leading-none p-2 rounded-md prevent-row-click hover:bg-slate-200 [&>[role='tooltip']]:z-50 transition-opacity duration-100 opacity-0 group-hover:opacity-100"
-        tooltip="Edit"
+        tooltip={t("common.edit")}
         onClick={handleOpenForm}
         icon={() => (
           <Icon
@@ -67,7 +69,7 @@ export const EnrichmentEditableForm = ({fields, title, onUpdate, onDelete, child
       {(onDelete && some(Object.values(fields))) && <Button
         variant="light"
         className="text-gray-500 leading-none p-2 rounded-md prevent-row-click hover:bg-slate-200 [&>[role='tooltip']]:z-50 transition-opacity duration-100 opacity-0 group-hover:opacity-100"
-        tooltip="Un-enrich"
+        tooltip={t("incidents.unEnrich")}
         onClick={() => onDelete(Object.keys(fields))}
         icon={() => (
           <Icon
@@ -90,7 +92,7 @@ export const EnrichmentEditableForm = ({fields, title, onUpdate, onDelete, child
           <TextInput
             value={value}
             onChange={(e) => handleValueChange(key, e.target.value)}
-            placeholder={`Add ${key}`}
+            placeholder={`${t("incidents.addFieldPrefix")}${key}`}
           />
         </div>
       })}
@@ -100,7 +102,7 @@ export const EnrichmentEditableForm = ({fields, title, onUpdate, onDelete, child
           className="leading-none p-2 rounded-md"
           variant="secondary"
           disabled={!some(Object.values(newFields))}
-          tooltip="Save"
+          tooltip={t("common.save")}
           icon={() => <Icon
             icon={FiSave}
             className={`w-4 h-4 text-orange-500`}
@@ -110,7 +112,7 @@ export const EnrichmentEditableForm = ({fields, title, onUpdate, onDelete, child
         <Button
           className="leading-none p-2 rounded-md"
           variant="destructive"
-          tooltip="Cancel"
+          tooltip={t("common.cancel")}
           icon={FiX}
           onClick={handleCancel}
         />

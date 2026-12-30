@@ -37,6 +37,7 @@ import { v4 as uuidV4 } from "uuid";
 import { PaginationState } from "@/features/filter/pagination";
 import { CreateWorkflowModal } from "./create-workflow-modal";
 import { UploadWorkflowsModal } from "./upload-workflows-modal";
+import { useI18n } from "@/shared/lib/i18n";
 
 const AssigneeLabel = ({ email }: { email: string }) => {
   const user = useUser(email);
@@ -48,6 +49,7 @@ export function ExistingWorkflowsState({
 }: {
   initialFacetsData?: InitialFacetsData;
 }) {
+  const { t } = useI18n();
   const [isUploadWorkflowsModalOpen, setIsUploadWorkflowsModalOpen] =
     useState(false);
   const [isCreateWorkflowModalOpen, setIsCreateWorkflowModalOpen] =
@@ -261,9 +263,9 @@ export function ExistingWorkflowsState({
         <div className="flex flex-col gap-6">
           <div className="flex justify-between items-end">
             <div>
-              <PageTitle>Workflows</PageTitle>
+              <PageTitle>{t("workflows.title")}</PageTitle>
               <PageSubtitle>
-                Automate alert management with workflows
+                {t("workflows.subtitle")}
               </PageSubtitle>
             </div>
             <div className="flex gap-2">
@@ -277,7 +279,7 @@ export function ExistingWorkflowsState({
                 icon={ArrowUpOnSquareStackIcon}
                 id="uploadWorkflowButton"
               >
-                Upload Workflows
+                {t("workflows.upload")}
               </Button>
               <Button
                 color="orange"
@@ -286,7 +288,7 @@ export function ExistingWorkflowsState({
                 onClick={() => setIsCreateWorkflowModalOpen(true)}
                 icon={PlusIcon}
               >
-                Create Workflow
+                {t("workflows.create")}
               </Button>
             </div>
           </div>
@@ -296,7 +298,7 @@ export function ExistingWorkflowsState({
             <div className="flex flex-col gap-6">
               <SearchInput
                 className="flex-1"
-                placeholder="Search workflows"
+                placeholder={t("workflows.searchPlaceholder")}
                 value={searchedValue as string}
                 onValueChange={setSearchedValue}
               />
