@@ -62,6 +62,7 @@ import {
   getColumnDisplayName,
 } from "@/widgets/alerts-table/ui/alert-table-column-rename";
 import { useProviders } from "@/utils/hooks/useProviders";
+import { useI18n } from "@/shared/lib/i18n";
 
 export const DEFAULT_COLS = [
   "severity",
@@ -259,6 +260,7 @@ export const useAlertTableCols = (
     columnListFormats ?? storedColumnListFormats;
   const effectiveColumnRenameMapping =
     columnRenameMapping ?? storedColumnRenameMapping;
+  const { t } = useI18n();
   const { severityMapping: severityMappingConfig } = useSeverityMapping();
   const [labelColorConfig] = useLabelColors();
 
@@ -643,7 +645,7 @@ export const useAlertTableCols = (
       id: "name",
       header: getColumnDisplayName(
         "name",
-        "Name",
+        t("alerts.name"),
         effectiveColumnRenameMapping
       ),
       enableGrouping: true,
@@ -681,7 +683,7 @@ export const useAlertTableCols = (
       id: "description",
       header: getColumnDisplayName(
         "description",
-        "Description",
+        t("alerts.description"),
         effectiveColumnRenameMapping
       ),
       enableGrouping: true,
@@ -724,7 +726,7 @@ export const useAlertTableCols = (
       id: "lastReceived",
       header: getColumnDisplayName(
         "lastReceived",
-        "Last Received",
+        t("alerts.lastReceived"),
         effectiveColumnRenameMapping
       ),
       filterFn: isDateWithinRange,
@@ -748,7 +750,7 @@ export const useAlertTableCols = (
       id: "assignee",
       header: getColumnDisplayName(
         "assignee",
-        "Assignee",
+        t("alerts.assignee"),
         effectiveColumnRenameMapping
       ),
       enableGrouping: true,
@@ -758,7 +760,7 @@ export const useAlertTableCols = (
     }),
     columnHelper.display({
       id: "extraPayload",
-      header: "Extra Payload",
+      header: t("alerts.extraPayload"),
       minSize: 200,
       cell: (context) => (
         <AlertExtraPayload

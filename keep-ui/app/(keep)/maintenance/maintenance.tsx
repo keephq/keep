@@ -10,8 +10,10 @@ import MaintenanceRulesTable from "./maintenance-rules-table";
 import { useRouter } from "next/navigation";
 import { EmptyStateCard } from "@/shared/ui";
 import { FaVolumeMute } from "react-icons/fa";
+import { useI18n } from "@/shared/lib/i18n";
 
 export default function Maintenance() {
+  const { t } = useI18n();
   const { data: maintenanceRules, isLoading } = useMaintenanceRules();
   const [maintenanceToEdit, setMaintenanceToEdit] =
     useState<MaintenanceRule | null>(null);
@@ -42,8 +44,8 @@ export default function Maintenance() {
               <EmptyStateCard
                 noCard
                 icon={FaVolumeMute}
-                title="No maintenance rules yet"
-                description="Create a new maintenance rule using the maintenance rules wizard"
+                title={t("maintenance.emptyTitle")}
+                description={t("maintenance.emptyDescription")}
               />
             </div>
           )}

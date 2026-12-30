@@ -1,7 +1,7 @@
 import React from "react";
 import { format, formatRelative } from "date-fns";
-import TimeAgo from "react-timeago";
 import { ClockIcon, CheckIcon } from "@heroicons/react/24/outline";
+import { LocalizedTimeAgo, useI18n } from "@/shared/lib/i18n";
 
 // Type definition for time format options
 export type TimeFormatOption =
@@ -26,7 +26,7 @@ export const formatDateTime = (
 
   switch (formatOption) {
     case "timeago":
-      return <TimeAgo date={date} />;
+      return <LocalizedTimeAgo date={date} />;
 
     case "iso":
       return date.toISOString();
@@ -41,7 +41,7 @@ export const formatDateTime = (
       return format(date, "PP"); // Format like "Mar 1, 2023"
 
     default:
-      return <TimeAgo date={date} />;
+      return <LocalizedTimeAgo date={date} />;
   }
 };
 
@@ -72,6 +72,7 @@ const TimeFormatSubMenu = ({
   setColumnTimeFormats: (formats: Record<string, TimeFormatOption>) => void;
   DropdownMenu: any;
 }) => {
+  const { t } = useI18n();
   // Function to handle format selection
   const handleFormatSelection = (format: TimeFormatOption) => {
     setColumnTimeFormats({
@@ -88,32 +89,32 @@ const TimeFormatSubMenu = ({
   return (
     <DropdownMenu.Menu
       icon={ClockIcon}
-      label="Format time"
+      label={t("alerts.formatTime")}
       nested={true}
       iconClassName="text-gray-900 group-hover:text-orange-500"
     >
       <DropdownMenu.Item
-        label="Time ago (e.g. 5 minutes ago)"
+        label={t("alerts.formatTimeAgo")}
         icon={isFormatActive("timeago") ? CheckIcon : undefined}
         onClick={() => handleFormatSelection("timeago")}
       />
       <DropdownMenu.Item
-        label="ISO format (e.g. 2023-03-01T12:30:45Z)"
+        label={t("alerts.formatTimeIso")}
         icon={isFormatActive("iso") ? CheckIcon : undefined}
         onClick={() => handleFormatSelection("iso")}
       />
       <DropdownMenu.Item
-        label="Local format (e.g. 3/1/2023, 12:30:45 PM)"
+        label={t("alerts.formatTimeLocal")}
         icon={isFormatActive("local") ? CheckIcon : undefined}
         onClick={() => handleFormatSelection("local")}
       />
       <DropdownMenu.Item
-        label="Relative format (e.g. Today at 12:30 PM)"
+        label={t("alerts.formatTimeRelative")}
         icon={isFormatActive("relative") ? CheckIcon : undefined}
         onClick={() => handleFormatSelection("relative")}
       />
       <DropdownMenu.Item
-        label="Date only (e.g. Mar 1, 2023)"
+        label={t("alerts.formatTimeDate")}
         icon={isFormatActive("date") ? CheckIcon : undefined}
         onClick={() => handleFormatSelection("date")}
       />

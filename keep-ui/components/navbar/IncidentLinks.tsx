@@ -8,6 +8,7 @@ import { IoChevronUp } from "react-icons/io5";
 import { useIncidents, usePollIncidents } from "utils/hooks/useIncidents";
 import { MdFlashOn } from "react-icons/md";
 import clsx from "clsx";
+import { useI18n } from "@/shared/lib/i18n";
 import {
   DEFAULT_INCIDENTS_PAGE_SIZE,
   DEFAULT_INCIDENTS_CEL,
@@ -17,6 +18,7 @@ import {
 type IncidentsLinksProps = { session: Session | null };
 
 export const IncidentsLinks = ({ session }: IncidentsLinksProps) => {
+  const { t } = useI18n();
   const isNOCRole = session?.userRole === "noc";
   const { data: incidents, mutate } = useIncidents(
     {
@@ -41,7 +43,7 @@ export const IncidentsLinks = ({ session }: IncidentsLinksProps) => {
         {({ open }) => (
           <>
             <Subtitle className="text-xs ml-2 text-gray-900 font-medium uppercase">
-              INCIDENTS
+              {t("nav.incidentsSection")}
             </Subtitle>
             <IoChevronUp
               className={clsx({ "rotate-180": open }, "mr-2 text-slate-400")}
@@ -58,7 +60,7 @@ export const IncidentsLinks = ({ session }: IncidentsLinksProps) => {
             count={incidents?.count}
             testId="incidents"
           >
-            <Subtitle className="text-xs">Incidents</Subtitle>
+            <Subtitle className="text-xs">{t("nav.incidents")}</Subtitle>
           </LinkWithIcon>
         </li>
       </Disclosure.Panel>

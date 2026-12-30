@@ -47,6 +47,7 @@ import {
 } from "@/entities/incidents/model/models";
 import { DynamicImageProviderIcon } from "@/components/ui";
 import { useIncidentsTableData } from "./useIncidentsTableData";
+import { useI18n } from "@/shared/lib/i18n";
 import EnhancedDateRangePickerV2, {
   AllTimeFrame,
 } from "@/components/ui/DateRangePickerV2";
@@ -64,6 +65,7 @@ export function IncidentList({
   initialData?: PaginatedIncidentsDto;
   initialFacetsData?: InitialFacetsData;
 }) {
+  const { t } = useI18n();
   const [incidentsPagination, setIncidentsPagination] =
     useState<PaginationState>({
       limit: DEFAULT_INCIDENTS_PAGE_SIZE,
@@ -296,7 +298,7 @@ export function IncidentList({
         predictedIncidents &&
         predictedIncidents.items.length > 0 ? (
           <Card className="mt-10 mb-10 flex-grow">
-            <Title>Incident Predictions</Title>
+            <Title>{t("incidents.predictionsTitle")}</Title>
             <Subtitle>
               Possible problems predicted by Keep AI & Correlation Rules{" "}
               <Badge color="orange">Beta</Badge>
@@ -311,8 +313,8 @@ export function IncidentList({
         <div className="h-full flex flex-col gap-5">
           <div className="flex justify-between items-center">
             <div>
-              <PageTitle>Incidents</PageTitle>
-              <PageSubtitle>Group alerts into incidents</PageSubtitle>
+              <PageTitle>{t("incidents.title")}</PageTitle>
+              <PageSubtitle>{t("incidents.subtitle")}</PageSubtitle>
             </div>
 
             <div className="flex gap-2">
@@ -324,7 +326,7 @@ export function IncidentList({
                 variant="primary"
                 onClick={() => setIsFormOpen(true)}
               >
-                Create Incident
+                {t("incidents.createIncident")}
               </Button>
             </div>
           </div>
@@ -357,7 +359,7 @@ export function IncidentList({
         isOpen={isFormOpen}
         onClose={handleCloseForm}
         className="w-[600px]"
-        title="Add Incident"
+        title={t("incidents.addIncident")}
       >
         <CreateOrUpdateIncidentForm
           incidentToEdit={incidentToEdit}

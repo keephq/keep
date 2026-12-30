@@ -21,6 +21,7 @@ import {
 import { useRouter, useSearchParams } from "next/navigation";
 import { DeleteRuleCell } from "./CorrelationSidebar/DeleteRule";
 import { PageSubtitle, PageTitle } from "@/shared/ui";
+import { useI18n } from "@/shared/lib/i18n";
 import { PlusIcon } from "@heroicons/react/20/solid";
 import { GroupedByCell } from "./GroupedByCel";
 import CelInput from "@/features/cel-input/cel-input";
@@ -38,6 +39,7 @@ export const CorrelationTable = ({ rules }: CorrelationTableProps) => {
   const selectedId = searchParams ? searchParams.get("id") : null;
   const selectedRule = rules.find((rule) => rule.id === selectedId);
 
+  const { t } = useI18n();
   const [isRuleCreation, setIsRuleCreation] = useState(false);
 
   const onCloseCorrelation = () => {
@@ -48,7 +50,7 @@ export const CorrelationTable = ({ rules }: CorrelationTableProps) => {
   const CORRELATION_TABLE_COLS = useMemo(
     () => [
       columnHelper.accessor("name", {
-        header: "Correlation Name",
+        header: t("correlations.name"),
         cell: (context) => {
           return (
             <div
@@ -66,7 +68,7 @@ export const CorrelationTable = ({ rules }: CorrelationTableProps) => {
         },
       }),
       columnHelper.accessor("incident_name_template", {
-        header: "Incident Name Template",
+        header: t("correlations.incidentNameTemplate"),
         cell: (context) => {
           const template = context.getValue();
           return template ? (
@@ -83,14 +85,14 @@ export const CorrelationTable = ({ rules }: CorrelationTableProps) => {
         },
       }),
       columnHelper.accessor("incident_prefix", {
-        header: "Incident Prefix",
+        header: t("correlations.incidentPrefix"),
         cell: (context) =>
           context.getValue() && (
             <Badge color="orange">{context.getValue()}</Badge>
           ),
       }),
       columnHelper.accessor("definition_cel", {
-        header: "Description",
+        header: t("correlations.description"),
         cell: (context) => {
           let cel = context.getValue();
 
@@ -107,13 +109,13 @@ export const CorrelationTable = ({ rules }: CorrelationTableProps) => {
         },
       }),
       columnHelper.accessor("grouping_criteria", {
-        header: "Grouped by",
+        header: t("correlations.groupedBy"),
         cell: (context) => (
           <GroupedByCell fields={context.getValue()}></GroupedByCell>
         ),
       }),
       columnHelper.accessor("incidents", {
-        header: "Incidents",
+        header: t("correlations.incidents"),
         cell: (context) => context.getValue(),
       }),
       columnHelper.display({
@@ -124,7 +126,7 @@ export const CorrelationTable = ({ rules }: CorrelationTableProps) => {
           ),
       }),
     ],
-    []
+    [t]
   );
 
   const table = useReactTable({
@@ -139,10 +141,10 @@ export const CorrelationTable = ({ rules }: CorrelationTableProps) => {
       <div className="flex items-center justify-between">
         <div>
           <PageTitle>
-            Correlations <span className="text-gray-400">({rules.length})</span>
+            {t("correlations.title")} <span className="text-gray-400">({rules.length})</span>
           </PageTitle>
           <PageSubtitle>
-            Manually setup flexible rules for alert to incident correlation
+            {t("correlations.subtitle")}
           </PageSubtitle>
         </div>
         <Button
@@ -152,7 +154,7 @@ export const CorrelationTable = ({ rules }: CorrelationTableProps) => {
           onClick={() => setIsRuleCreation(true)}
           icon={PlusIcon}
         >
-          Create correlation
+          {t("correlations.createRule")}
         </Button>
       </div>
       <Card className="p-0">

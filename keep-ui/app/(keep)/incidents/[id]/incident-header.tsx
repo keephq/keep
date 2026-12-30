@@ -20,12 +20,14 @@ import { CopilotKit } from "@copilotkit/react-core";
 import { TbInfoCircle, TbTopologyStar3 } from "react-icons/tb";
 import { useConfig } from "@/utils/hooks/useConfig";
 import { TicketingIncidentOptions } from "./ticketing-incident-options";
+import { useI18n } from "@/shared/lib/i18n";
 
 export function IncidentHeader({
   incident: initialIncidentData,
 }: {
   incident: IncidentDto;
 }) {
+  const { t } = useI18n();
   const { data: fetchedIncident } = useIncident(initialIncidentData.id, {
     fallbackData: initialIncidentData,
     revalidateOnMount: false,
@@ -57,10 +59,19 @@ export function IncidentHeader({
     setIsFormOpen(true);
   };
 
-  const pathNameCapitalized = pathname
-    .split("/")
-    .pop()
-    ?.replace(/^[a-z]/, (match) => match.toUpperCase());
+  const lastSegment = pathname.split("/").pop();
+  const segmentLabels: Record<string, string> = {
+    alerts: t("incidents.tabAlerts"),
+    activity: t("incidents.tabActivity"),
+    timeline: t("incidents.tabTimeline"),
+    topology: t("incidents.tabTopology"),
+    workflows: t("incidents.tabWorkflows"),
+    chat: t("incidents.tabChat"),
+  };
+  const pathNameCapitalized = lastSegment
+    ? segmentLabels[lastSegment] ||
+      lastSegment.replace(/^[a-z]/, (match) => match.toUpperCase())
+    : undefined;
 
   return (
     <CopilotKit runtimeUrl="/api/copilotkit">
@@ -68,9 +79,9 @@ export function IncidentHeader({
         <div className="flex flex-row justify-between items-end mb-2.5">
           <div>
             <Subtitle className="text-sm">
-              <Link href="/incidents">All Incidents</Link>{" "}
+              <Link href="/incidents">{t("incidents.allIncidents")}</Link>{" "}
               <Icon icon={ArrowRightIcon} color="gray" size="xs" />{" "}
-              {incident.is_candidate ? "Possible " : ""}
+              {incident.is_candidate ? t("incidents.possible") : ""}
               {getIncidentName(incident)}
               {pathNameCapitalized && (
                 <>
@@ -100,7 +111,7 @@ export function IncidentHeader({
                   handleRunWorkflow();
                 }}
               >
-                Run Workflow
+                {t("incidents.runWorkflow")}
               </Button>
               <Button
                 color="orange"
@@ -114,7 +125,7 @@ export function IncidentHeader({
                   handleStartEdit();
                 }}
               >
-                Edit Incident
+                {t("incidents.editIncident")}
               </Button>
             </div>
           )}
@@ -126,9 +137,9 @@ export function IncidentHeader({
                 color="blue"
                 size="xs"
                 icon={TbTopologyStar3}
-                tooltip="Created by topology correlation"
+                tooltip={t("incidents.topologyTooltip")}
               >
-                Topology
+                {t("incidents.topologyBadge")}
               </Badge>
             )}
             {incident.rule_is_deleted && (
@@ -138,7 +149,7 @@ export function IncidentHeader({
                 icon={TbInfoCircle}
                 tooltip={`Created by deleted rule ${incident.rule_name}`}
               >
-                Orphaned
+                {t("incidents.orphaned")}
               </Badge>
             )}
           </div>
@@ -147,9 +158,9 @@ export function IncidentHeader({
               <Button
                 color="orange"
                 size="xs"
-                tooltip="Confirm incident"
+                tooltip={t("common.confirm")}
                 variant="secondary"
-                title="Confirm"
+                title={t("common.confirm")}
                 icon={MdDone}
                 onClick={(e: React.MouseEvent) => {
                   e.preventDefault();
@@ -157,13 +168,13 @@ export function IncidentHeader({
                   confirmPredictedIncident(incident.id!);
                 }}
               >
-                Confirm
+                {t("common.confirm")}
               </Button>
               <Button
                 color="red"
                 size="xs"
                 variant="secondary"
-                tooltip={"Discard"}
+                tooltip={t("common.discard")}
                 icon={MdBlock}
                 onClick={async (e: React.MouseEvent) => {
                   e.preventDefault();
@@ -183,7 +194,7 @@ export function IncidentHeader({
         isOpen={isFormOpen}
         onClose={handleCloseForm}
         className="w-[600px]"
-        title="Edit Incident"
+        title={t("incidents.editIncident")}
       >
         <CreateOrUpdateIncidentForm
           incidentToEdit={incident}

@@ -6,22 +6,24 @@ import { useParams, usePathname } from "next/navigation";
 import { TabLinkNavigation, TabNavigationLink } from "@/shared/ui";
 import { BellAlertIcon, BoltIcon } from "@heroicons/react/24/outline";
 import { CiViewTimeline } from "react-icons/ci";
-import { IncidentDto } from "@/entities/incidents/model";
-import { useIncident, useIncidentAlerts } from "@/utils/hooks/useIncidents";
+import { useIncidentAlerts } from "@/utils/hooks/useIncidents";
+import { useI18n } from "@/shared/lib/i18n";
 
 export const tabs = [
-  { icon: BellAlertIcon, label: "Alerts", path: "alerts" },
-  { icon: BoltIcon, label: "Activity", path: "activity", prefetch: true },
-  { icon: CiViewTimeline, label: "Timeline", path: "timeline" },
+  { icon: BellAlertIcon, label: "Alerts", labelKey: "incidents.tabAlerts" as const, path: "alerts" },
+  { icon: BoltIcon, label: "Activity", labelKey: "incidents.tabActivity" as const, path: "activity", prefetch: true },
+  { icon: CiViewTimeline, label: "Timeline", labelKey: "incidents.tabTimeline" as const, path: "timeline" },
   {
     icon: IoIosGitNetwork,
     label: "Topology",
+    labelKey: "incidents.tabTopology" as const,
     path: "topology",
   },
-  { icon: Workflows, label: "Workflows", path: "workflows" },
+  { icon: Workflows, label: "Workflows", labelKey: "incidents.tabWorkflows" as const, path: "workflows" },
 ];
 
 export function IncidentTabsNavigation() {
+  const { t } = useI18n();
   // Using type assertion because this component only renders on the /incidents/[id] routes
   const { id } = useParams<{ id: string }>() as { id: string };
   const pathname = usePathname();
@@ -38,7 +40,7 @@ export function IncidentTabsNavigation() {
           prefetch={!!tab.prefetch}
           count={tab.path === "alerts" ? alerts?.count : undefined}
         >
-          {tab.label}
+          {t(tab.labelKey)}
         </TabNavigationLink>
       ))}
     </TabLinkNavigation>

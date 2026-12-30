@@ -23,6 +23,7 @@ import { IoCheckmark } from "react-icons/io5";
 import { HiMiniXMark } from "react-icons/hi2";
 import { useState } from "react";
 import { useApi } from "@/shared/lib/hooks/useApi";
+import { useI18n } from "@/shared/lib/i18n";
 import { showErrorToast } from "@/shared/ui";
 
 const columnHelper = createColumnHelper<MaintenanceRule>();
@@ -36,6 +37,7 @@ export default function MaintenanceRulesTable({
   maintenanceRules,
   editCallback,
 }: Props) {
+  const { t } = useI18n();
   const api = useApi();
 
   const [expanded, setExpanded] = useState<ExpandedState>({});
@@ -71,28 +73,28 @@ export default function MaintenanceRulesTable({
     }),
     columnHelper.display({
       id: "name",
-      header: "Name",
+      header: t("maintenance.name"),
       cell: ({ row }) => row.original.name,
     }),
     columnHelper.display({
       id: "description",
-      header: "Description",
+      header: t("maintenance.description"),
       cell: (context) => context.row.original.description,
     }),
     columnHelper.display({
       id: "start_time",
-      header: "Start Time",
+      header: t("maintenance.startTime"),
       cell: (context) =>
         new Date(context.row.original.start_time + "Z").toLocaleString(),
     }),
     columnHelper.display({
       id: "CEL",
-      header: "CEL",
+      header: t("maintenance.cel"),
       cell: (context) => context.row.original.cel_query,
     }),
     columnHelper.display({
       id: "end_time",
-      header: "End Time",
+      header: t("maintenance.endTime"),
       cell: (context) =>
         context.row.original.end_time
           ? new Date(context.row.original.end_time + "Z").toLocaleString()
@@ -100,7 +102,7 @@ export default function MaintenanceRulesTable({
     }),
     columnHelper.display({
       id: "enabled",
-      header: "Enabled",
+      header: t("maintenance.enabled"),
       cell: (context) => (
         <div>
           {context.row.original.enabled ? (

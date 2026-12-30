@@ -4,6 +4,7 @@ import { SplitIncidentAlertsModal } from "features/incidents/split-incident-aler
 import { useState } from "react";
 import { LiaElementor, LiaUnlinkSolid } from "react-icons/lia";
 import { useRouter } from "next/navigation";
+import { useI18n } from "@/shared/lib/i18n";
 
 export function IncidentAlertsActions({
   incidentId,
@@ -14,6 +15,7 @@ export function IncidentAlertsActions({
   selectedFingerprints: string[];
   resetAlertsSelection: () => void;
 }) {
+  const { t } = useI18n();
   const [isSplitModalOpen, setIsSplitModalOpen] = useState(false);
   const { unlinkAlertsFromIncident } = useIncidentActions();
   const router = useRouter();
@@ -26,7 +28,7 @@ export function IncidentAlertsActions({
           onClick={() => setIsSplitModalOpen(true)}
           disabled={selectedFingerprints.length === 0}
         >
-          Split
+          {t("incidents.split")}
         </Button>
         <Button
           variant="destructive"
@@ -37,17 +39,17 @@ export function IncidentAlertsActions({
           }}
           disabled={selectedFingerprints.length === 0}
         >
-          Unlink
+          {t("incidents.unlink")}
         </Button>
         <Button
           variant="secondary"
           icon={LiaElementor}
           onClick={() => {
-            const cel = encodeURIComponent(`incident.id=="${incidentId}"`)
+            const cel = encodeURIComponent(`incident.id=="${incidentId}"`);
             router.push(`/alerts/feed?cel=${cel}`);
           }}
         >
-          View in feed
+          {t("incidents.viewInFeed")}
         </Button>
       </div>
       {isSplitModalOpen && (

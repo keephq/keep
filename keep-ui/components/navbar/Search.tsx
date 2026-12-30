@@ -32,59 +32,60 @@ import { useConfig } from "utils/hooks/useConfig";
 import { Session } from "next-auth";
 import { signIn } from "next-auth/react";
 import KeepPng from "../../keep.png";
+import { useI18n } from "@/shared/lib/i18n";
 
 const NAVIGATION_OPTIONS = [
   {
     icon: VscDebugDisconnect,
-    label: "Go to the providers page",
+    labelKey: "nav.searchGoToProviders" as const,
     shortcut: ["p"],
     navigate: "/providers",
   },
   {
     icon: AiOutlineAlert,
-    label: "Go to alert console",
+    labelKey: "nav.searchGoToAlertFeed" as const,
     shortcut: ["g"],
     navigate: "/alerts/feed",
   },
   {
     icon: AiOutlineGroup,
-    label: "Go to alert quality",
+    labelKey: "nav.searchGoToAlertQuality" as const,
     shortcut: ["q"],
     navigate: "/alerts/quality",
   },
   {
     icon: MdOutlineEngineering,
-    label: "Go to alert groups",
+    labelKey: "nav.searchGoToAlertGroups" as const,
     shortcut: ["g"],
     navigate: "/rules",
   },
   {
     icon: LuWorkflow,
-    label: "Go to the workflows page",
+    labelKey: "nav.searchGoToWorkflows" as const,
     shortcut: ["wf"],
     navigate: "/workflows",
   },
   {
     icon: UserGroupIcon,
-    label: "Go to users management",
+    labelKey: "nav.searchGoToUsers" as const,
     shortcut: ["u"],
     navigate: "/settings?selectedTab=users",
   },
   {
     icon: GlobeAltIcon,
-    label: "Go to generic webhook",
+    labelKey: "nav.searchGoToWebhook" as const,
     shortcut: ["w"],
     navigate: "/settings?selectedTab=webhook",
   },
   {
     icon: EnvelopeIcon,
-    label: "Go to SMTP settings",
+    labelKey: "nav.searchGoToSmtp" as const,
     shortcut: ["s"],
     navigate: "/settings?selectedTab=smtp",
   },
   {
     icon: KeyIcon,
-    label: "Go to API key",
+    labelKey: "nav.searchGoToApiKey" as const,
     shortcut: ["a"],
     navigate: "/settings?selectedTab=users&userSubTab=api-keys",
   },
@@ -95,6 +96,7 @@ interface SearchProps {
 }
 
 export const Search = ({ session }: SearchProps) => {
+  const { t } = useI18n();
   const [query, setQuery] = useState<string>("");
   const [, setSelectedOption] = useState<string | null>(null);
   const router = useRouter();
@@ -108,28 +110,29 @@ export const Search = ({ session }: SearchProps) => {
     console.log("Search component session:", session);
   }, [session]);
 
+  const navOptions = NAVIGATION_OPTIONS.map((o) => ({ ...o, label: t(o.labelKey) }));
   const EXTERNAL_OPTIONS = [
     {
       icon: FileTextIcon,
-      label: "Keep Docs",
+      label: t("nav.searchKeepDocs"),
       shortcut: ["⇧", "D"],
       navigate: docsUrl,
     },
     {
       icon: GitHubLogoIcon,
-      label: "Keep Source code",
+      label: t("nav.searchKeepSource"),
       shortcut: ["⇧", "C"],
       navigate: "https://github.com/keephq/keep",
     },
     {
       icon: TwitterLogoIcon,
-      label: "Keep Twitter",
+      label: t("nav.searchKeepTwitter"),
       shortcut: ["⇧", "T"],
       navigate: "https://twitter.com/keepalerting",
     },
   ];
 
-  const OPTIONS = [...NAVIGATION_OPTIONS, ...EXTERNAL_OPTIONS];
+  const OPTIONS = [...navOptions, ...EXTERNAL_OPTIONS];
 
   useEffect(() => {
     const down = (e: KeyboardEvent) => {
@@ -200,7 +203,7 @@ export const Search = ({ session }: SearchProps) => {
       return (
         <ListItem className="flex flex-col items-center justify-center cursor-default select-none px-4 py-2 text-gray-700 h-72">
           <Icon color="orange" size="xl" icon={MdOutlineSearchOff} />
-          Nothing found.
+          {t("common.nothingFound")}
         </ListItem>
       );
     }
@@ -248,9 +251,9 @@ export const Search = ({ session }: SearchProps) => {
       <ListItem className="flex flex-col">
         <List>
           <ListItem className="pl-2">
-            <Subtitle>Navigate</Subtitle>
+            <Subtitle>{t("common.navigate")}</Subtitle>
           </ListItem>
-          {NAVIGATION_OPTIONS.map((option) => (
+          {navOptions.map((option) => (
             <ComboboxOption
               key={option.label}
               as={Fragment}
@@ -273,7 +276,7 @@ export const Search = ({ session }: SearchProps) => {
         </List>
         <List>
           <ListItem className="pl-2">
-            <Subtitle>External Sources</Subtitle>
+            <Subtitle>{t("common.externalSources")}</Subtitle>
           </ListItem>
           {EXTERNAL_OPTIONS.map((option) => (
             <ComboboxOption
@@ -309,15 +312,18 @@ export const Search = ({ session }: SearchProps) => {
     );
   };
 
-  const [placeholderText, setPlaceholderText] = useState("Search");
+  const [isMacClient, setIsMacClient] = useState(false);
 
   // Using effect to avoid mismatch on hydration. TODO: context provider for user agent
   useEffect(function updatePlaceholderText() {
-    if (!isMac()) {
-      return;
+    if (isMac()) {
+      setIsMacClient(true);
     }
-    setPlaceholderText("Search (or ⌘K)");
   }, []);
+
+  const placeholderText = isMacClient
+    ? t("common.searchWithShortcut")
+    : t("common.search");
 
   // Check if tenant switching is available - with null/undefined check safety
   const hasTenantSwitcher =
@@ -359,7 +365,7 @@ export const Search = ({ session }: SearchProps) => {
                 <Popover.Panel className="absolute z-10 mt-1 w-48 rounded-md bg-white shadow-lg ring-1 ring-black ring-opacity-5 focus:outline-none">
                   <div className="py-1 divide-y divide-gray-200">
                     <div className="px-3 py-2 text-xs font-medium text-gray-500">
-                      Switch Tenant
+                      {t("common.switchTenant")}
                     </div>
                     {session.user.tenantIds?.map((tenant) => (
                       <button

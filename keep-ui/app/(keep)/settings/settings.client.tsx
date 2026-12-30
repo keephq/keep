@@ -36,8 +36,10 @@ import { RolesTable } from "./auth/roles-table";
 import { APIKeysTable } from "./auth/api-key-table";
 import { User } from "@/app/(keep)/settings/models";
 import ProviderImagesSettings from "./provider-images/provider-images-settings";
+import { useI18n } from "@/shared/lib/i18n";
 
 export default function SettingsPage() {
+  const { t } = useI18n();
   const { data: session, status } = useSession();
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -370,19 +372,19 @@ export default function SettingsPage() {
       <TabGroup index={tabIndex} className="flex-grow flex flex-col">
         <TabList>
           <Tab icon={UserGroupIcon} onClick={() => handleTabChange("users")}>
-            Users and Access
+            {t("settings.usersAndAccess")}
           </Tab>
           <Tab icon={GlobeAltIcon} onClick={() => handleTabChange("webhook")}>
-            Incoming Webhook
+            {t("settings.incomingWebhook")}
           </Tab>
           <Tab icon={EnvelopeIcon} onClick={() => handleTabChange("smtp")}>
-            SMTP
+            {t("settings.smtp")}
           </Tab>
           <Tab
             icon={PhotoIcon}
             onClick={() => handleTabChange("provider-images")}
           >
-            Provider Icons
+            {t("settings.providerIcons")}
           </Tab>
         </TabList>
         <TabPanels className="flex-grow overflow-hidden p-px">
@@ -396,37 +398,37 @@ export default function SettingsPage() {
                   icon={UsersIcon}
                   onClick={() => handleUserSubTabChange("users")}
                 >
-                  Users
+                  {t("settings.users")}
                 </Tab>
                 <Tab
                   icon={UserGroupIcon}
                   onClick={() => handleUserSubTabChange("groups")}
                 >
-                  Groups
+                  {t("settings.groups")}
                 </Tab>
                 <Tab
                   icon={ShieldCheckIcon}
                   onClick={() => handleUserSubTabChange("roles")}
                 >
-                  Roles
+                  {t("settings.roles")}
                 </Tab>
                 <Tab
                   icon={LockClosedIcon}
                   onClick={() => handleUserSubTabChange("permissions")}
                 >
-                  Permissions
+                  {t("settings.permissions")}
                 </Tab>
                 <Tab
                   icon={KeyIcon}
                   onClick={() => handleUserSubTabChange("api-keys")}
                 >
-                  API Keys
+                  {t("settings.apiKeys")}
                 </Tab>
                 <Tab
                   icon={MdOutlineSecurity}
                   onClick={() => handleUserSubTabChange("sso")}
                 >
-                  SSO
+                  {t("settings.sso")}
                 </Tab>
               </TabList>
               <TabPanels className="flex-grow overflow-hidden p-px">

@@ -19,6 +19,7 @@ import {
 } from "@tanstack/react-table";
 import { MdModeEdit, MdPlayArrow, MdRemoveCircle } from "react-icons/md";
 import { useExtractions } from "utils/hooks/useExtractionRules";
+import { useI18n } from "@/shared/lib/i18n";
 import { toast } from "react-toastify";
 import { ExtractionRule } from "./model";
 import { QuestionMarkCircleIcon } from "@heroicons/react/24/outline";
@@ -40,6 +41,7 @@ interface Props {
 }
 
 export default function ExtractionsTable({ extractions, editCallback }: Props) {
+  const { t } = useI18n();
   const api = useApi();
   const { data: config } = useConfig();
   const { mutate } = useExtractions();
@@ -50,22 +52,22 @@ export default function ExtractionsTable({ extractions, editCallback }: Props) {
   const columns = [
     columnHelper.display({
       id: "priority",
-      header: "Priority",
+      header: t("extraction.priority"),
       cell: (context) => context.row.original.priority,
     }),
     columnHelper.display({
       id: "name",
-      header: "Name",
+      header: t("extraction.name"),
       cell: ({ row }) => row.original.name,
     }),
     columnHelper.display({
       id: "description",
-      header: "Description",
+      header: t("extraction.description"),
       cell: (context) => context.row.original.description,
     }),
     columnHelper.display({
       id: "pre",
-      header: "Pre-formatting",
+      header: t("extraction.preFormatting"),
       cell: (context) =>
         context.row.original.pre ? (
           <Icon icon={IoCheckmark} size="md" color="orange" />
@@ -75,7 +77,7 @@ export default function ExtractionsTable({ extractions, editCallback }: Props) {
     }),
     columnHelper.display({
       id: "attribute",
-      header: "Attribute",
+      header: t("extraction.attribute"),
       cell: (context) => context.row.original.attribute,
     }),
     columnHelper.display({
@@ -124,7 +126,7 @@ export default function ExtractionsTable({ extractions, editCallback }: Props) {
     }),
     columnHelper.display({
       id: "newAttributes",
-      header: "Extracted Attributes",
+      header: t("extraction.extractedAttributes"),
       cell: (context) => (
         <div className="flex flex-wrap">
           {extractNamedGroups(context.row.original.regex).map((attr) => (
