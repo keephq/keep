@@ -141,6 +141,19 @@ describe("LabelColorsSelection", () => {
     expect(screen.getByLabelText("Default color")).toHaveValue("#00ff00");
   });
 
+  it("wraps the Label + Mode row and the footer buttons for narrow panels", () => {
+    setup(DEFAULT_LABEL_COLOR_CONFIG);
+    // The settings panel is capped to the viewport; these rows hold several
+    // controls each and must wrap instead of pushing them out of view.
+    const rule = screen.getByTestId("label-colors-rule-0");
+    expect(within(rule).getByText("Label").parentElement).toHaveClass(
+      "flex-wrap"
+    );
+    expect(screen.getByTestId("label-colors-export").parentElement).toHaveClass(
+      "flex-wrap"
+    );
+  });
+
   it("adds an empty rule block with Values mode on Add rule", () => {
     setup(DEFAULT_LABEL_COLOR_CONFIG);
     expect(screen.getByTestId("label-colors-rule-0")).toBeInTheDocument();

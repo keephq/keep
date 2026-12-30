@@ -68,5 +68,10 @@ describe("SettingsSelection label colors tab", () => {
       )
     ).toBeInTheDocument();
     expect(screen.getByTestId("settings-panel")).toHaveClass("w-[600px]");
+    // The fixed width is capped to the viewport so a narrow screen keeps a
+    // 1rem margin on each side.
+    expect(screen.getByTestId("settings-panel")).toHaveClass(
+      "max-w-[calc(100vw-2rem)]"
+    );
   });
 });

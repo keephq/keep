@@ -8,13 +8,23 @@ import { STATIC_PRESETS_NAMES } from "@/entities/presets/model/constants";
 import { Preset } from "@/entities/presets/model/types";
 import { usePresets } from "@/entities/presets/model/usePresets";
 import { CopilotKit } from "@copilotkit/react-core";
-import { Button } from "@tremor/react";
+import { Button, Select, SelectItem } from "@tremor/react";
 import { PushAlertToServerModal } from "@/features/alerts/simulate-alert";
 import { AlertErrorEventModal } from "@/features/alerts/alert-error-event-process";
 import { GrTest } from "react-icons/gr";
 import { useAlerts, type AlertDto } from "@/entities/alerts/model";
 import { MdErrorOutline } from "react-icons/md";
 import { ChevronUpIcon, ChevronDownIcon } from "@heroicons/react/24/outline";
+
+// The listbox cannot hold an empty value; null in the hook means no sections.
+const NO_SECTIONS_VALUE = "none";
+
+// One entry of the Section by select: the value is the stored column id,
+// the label is what the user reads.
+export interface SectionByOption {
+  value: string;
+  label: string;
+}
 
 interface Props {
   presetName: string;
@@ -25,6 +35,12 @@ interface Props {
   isGroupingActive?: boolean;
   onToggleAllGroups?: () => void;
   areAllGroupsExpanded?: () => boolean;
+  // Cards view only: the column the cards are sectioned by.
+  sectionBy?: {
+    value: string | null;
+    options: SectionByOption[];
+    onChange: (sectionBy: string | null) => void;
+  };
 }
 
 export function AlertPresetManager({
@@ -34,6 +50,7 @@ export function AlertPresetManager({
   isGroupingActive = false,
   onToggleAllGroups,
   areAllGroupsExpanded,
+  sectionBy,
 }: Props) {
   const { dynamicPresets, mutate: mutatePresets } = usePresets({
     revalidateOnFocus: false,
@@ -170,6 +187,35 @@ export function AlertPresetManager({
           className="ml-2"
           color="orange"
         ></Button>
+
+        {/* Cards view: pick the column the cards are sectioned by */}
+        {sectionBy && (
+          <div
+            className="flex items-center gap-2 ml-2"
+            role="group"
+            aria-label="Section by"
+            data-testid="section-by"
+            title="The colored stripe of a card always shows the alert severity field"
+          >
+            <span className="text-sm text-tremor-content-subtle whitespace-nowrap">
+              Section by
+            </span>
+            <Select
+              className="min-w-[160px]"
+              value={sectionBy.value ?? NO_SECTIONS_VALUE}
+              onValueChange={(value) =>
+                sectionBy.onChange(value === NO_SECTIONS_VALUE ? null : value)
+              }
+            >
+              <SelectItem value={NO_SECTIONS_VALUE}>None</SelectItem>
+              {sectionBy.options.map((option) => (
+                <SelectItem key={option.value} value={option.value}>
+                  {option.label}
+                </SelectItem>
+              ))}
+            </Select>
+          </div>
+        )}
 
         {/* Group expansion toggle button */}
         {isGroupingActive && onToggleAllGroups && areAllGroupsExpanded && (

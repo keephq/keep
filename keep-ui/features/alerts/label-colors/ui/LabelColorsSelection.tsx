@@ -295,7 +295,9 @@ export function LabelColorsSelection({ onClose }: { onClose?: () => void }) {
               </button>
             </div>
 
-            <div className="flex items-center gap-2 mb-2">
+            {/* The panel is capped to the viewport, so this row and the
+                footer wrap on narrow screens instead of overflowing. */}
+            <div className="flex flex-wrap items-center gap-2 mb-2">
               <span className="text-sm text-gray-500 shrink-0">Label</span>
               <TextInput
                 className="flex-1"
@@ -430,7 +432,7 @@ export function LabelColorsSelection({ onClose }: { onClose?: () => void }) {
         </div>
       )}
 
-      <div className="mt-3 flex items-center gap-2">
+      <div className="mt-3 flex flex-wrap items-center gap-2">
         <Button
           variant="secondary"
           size="xs"

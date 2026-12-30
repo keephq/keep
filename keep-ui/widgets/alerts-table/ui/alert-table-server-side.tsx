@@ -1,6 +1,11 @@
 import { useEffect, useMemo, useRef, useState, useCallback } from "react";
 import { Table, Card, Button } from "@tremor/react";
+import clsx from "clsx";
 import { AlertsTableBody } from "@/widgets/alerts-table/ui/alerts-table-body";
+import { AlertsCardsBody } from "@/widgets/alerts-table/ui/alerts-cards-body";
+import { resolveTableGrouping } from "@/widgets/alerts-table/lib/alert-view-grouping";
+import { AlertViewSelection } from "./AlertViewSelection";
+import { useAlertView } from "@/entities/alerts/model/useAlertView";
 import {
   AlertDto,
   AlertsQuery,
@@ -33,6 +38,7 @@ import AlertActions from "@/widgets/alerts-table/ui/alert-actions";
 import {
   AlertPresetManager,
   evalWithContext,
+  type SectionByOption,
 } from "@/features/presets/presets-manager";
 import { severityMapping } from "@/entities/alerts/model";
 import { AlertSidebar } from "@/features/alerts/alert-detail-sidebar";
@@ -77,6 +83,15 @@ import { PaginationState } from "@/features/filter/pagination";
 import { useGroupExpansion } from "@/utils/hooks/useGroupExpansion";
 import { usePresetColumnState } from "@/entities/presets/model";
 import { isStaticPreset } from "@/entities/presets/model/constants";
+
+// Columns every alerts table has, offered first in the Section by select.
+// The severity field and a severity label are two different axes, so the
+// field option says so in its label.
+const BUILT_IN_SECTION_OPTIONS: SectionByOption[] = [
+  { value: "severity", label: "Alert severity (field)" },
+  { value: "status", label: "Status" },
+  { value: "source", label: "Source" },
+];
 
 const AssigneeLabel = ({ email }: { email: string }) => {
   const user = useUser(email);
@@ -139,7 +154,23 @@ export function AlertTableServerSide({
   const [clearFiltersToken, setClearFiltersToken] = useState<string | null>(
     null
   );
-  const [grouping, setGrouping] = useState<GroupingState>([]);
+  const [tableGrouping, setTableGrouping] = useState<GroupingState>([]);
+  const [alertView, setAlertView] = useAlertView(presetName);
+  const isCardsView = alertView.view === "cards";
+
+  // A stored section column may be gone: label columns exist only while some
+  // loaded alert carries the label.
+  const hasSectionColumn =
+    alertView.sectionBy !== null &&
+    columns.some((column) => column.id === alertView.sectionBy);
+
+  // The identity must stay stable between renders: a new array every render
+  // would rebuild the grouped rows each time.
+  const grouping = useMemo(
+    () => resolveTableGrouping(alertView, tableGrouping, hasSectionColumn),
+    [alertView, tableGrouping, hasSectionColumn]
+  );
+
   const [filterCel, setFilterCel] = useState<string | null>(null);
   const [mappingCel, setMappingCel] = useState<string>("");
   const [searchCel, setSearchCel] = useState<string | null>(null);
@@ -283,7 +314,7 @@ export function AlertTableServerSide({
     enableGlobalFilter: true,
     enableSorting: true,
     manualPagination: true,
-    onGroupingChange: setGrouping,
+    onGroupingChange: setTableGrouping,
     isMultiSortEvent: () => isShiftPressed,
   });
 
@@ -424,10 +455,6 @@ export function AlertTableServerSide({
   // handle "create incident with AI from last 25 alerts" if ?createIncidentsFromLastAlerts=25
   const searchParams = useSearchParams();
   useEffect(() => {
-    if (alerts.length === 0 && selectedAlertsFingerprints.length) {
-      return;
-    }
-
     const lastAlertsCount = searchParams.get("createIncidentsFromLastAlerts");
     const lastAlertsNumber = lastAlertsCount
       ? parseInt(lastAlertsCount)
@@ -435,8 +462,21 @@ export function AlertTableServerSide({
     if (!lastAlertsNumber) {
       return;
     }
+    // The table mounts before the first page arrives, so wait for it:
+    // reading the parameter now would select nothing and drop it from the
+    // URL. The effect runs again when alerts.length changes. An empty feed
+    // keeps the parameter and the modal closed.
+    if (alerts.length === 0) {
+      return;
+    }
 
-    const lastAlerts = table.getRowModel().rows.slice(-lastAlertsNumber);
+    // The core row model holds one row per alert of the current server page,
+    // in server order, independent of grouping; sorting and pagination are
+    // manual (manualSorting, manualPagination), so the rows keep the order
+    // the API returned. The grouped row model would hand out sections here:
+    // slice(-N) over it picks group representatives instead of the last N
+    // alerts.
+    const lastAlerts = table.getCoreRowModel().rows.slice(-lastAlertsNumber);
     const alertsFingerprints = lastAlerts.map(
       (alert) => alert.original.fingerprint
     );
@@ -473,12 +513,43 @@ export function AlertTableServerSide({
   const handleModalClose = () => setModalOpen(false);
   const handleModalOpen = () => setModalOpen(true);
 
-  // Add group expansion state
-  const groupExpansionState = useGroupExpansion(true);
+  // Group expansion state, scoped to the view and the grouping axis: another
+  // Section by or a switch between Table and Cards starts from all sections
+  // expanded. Within one scope a collapsed section stays collapsed while it
+  // is unmounted (filter, page change). The Table view gets no scope, so its
+  // own grouping keeps the original accumulate-forever behavior.
+  const groupExpansionState = useGroupExpansion(
+    true,
+    isCardsView ? `cards:${grouping.join(",")}` : null
+  );
   const { toggleAll, areAllGroupsExpanded } = groupExpansionState;
 
   // Check if grouping is active
   const isGroupingActive = grouping.length > 0;
+
+  const sectionByOptions = useMemo(() => {
+    const labelKeys = Array.from(
+      new Set(alerts.flatMap((alert) => Object.keys(alert.labels ?? {})))
+    ).sort();
+    const options: SectionByOption[] = [
+      ...BUILT_IN_SECTION_OPTIONS,
+      ...labelKeys.map((key) => ({
+        value: `labels.${key}`,
+        label: `Label: ${key}`,
+      })),
+    ];
+    // A stored column can be absent from the loaded alerts; keep it listed
+    // so the user can change it. Nothing is known about such a column, so
+    // it shows its raw id.
+    const { sectionBy } = alertView;
+    if (
+      sectionBy !== null &&
+      !options.some((option) => option.value === sectionBy)
+    ) {
+      options.push({ value: sectionBy, label: sectionBy });
+    }
+    return options;
+  }, [alerts, alertView]);
 
   // Unified functions for column operations that handle both local and backend updates
   const handleColumnOrderChange = useCallback(
@@ -625,6 +696,18 @@ export function AlertTableServerSide({
         );
       }
     }
+    if (isCardsView) {
+      return (
+        <AlertsCardsBody
+          table={table}
+          showSkeleton={showSkeleton}
+          pageSize={paginationState.limit}
+          lastViewedAlert={lastViewedAlert}
+          onRowClick={handleRowClick}
+          groupExpansionState={groupExpansionState}
+        />
+      );
+    }
     return (
       <Table
         className="[&>table]:table-fixed [&>table]:w-full"
@@ -680,7 +763,17 @@ export function AlertTableServerSide({
               />
             )}
 
-            <SettingsSelection table={table} presetName={presetName} presetId={presetId} />
+            <div className="flex items-center gap-1">
+              <AlertViewSelection
+                view={alertView.view}
+                onChange={(view) => setAlertView({ ...alertView, view })}
+              />
+              <SettingsSelection
+                table={table}
+                presetName={presetName}
+                presetId={presetId}
+              />
+            </div>
           </div>
         </div>
       </div>
@@ -707,6 +800,16 @@ export function AlertTableServerSide({
             isGroupingActive={isGroupingActive}
             onToggleAllGroups={toggleAll}
             areAllGroupsExpanded={areAllGroupsExpanded}
+            sectionBy={
+              isCardsView
+                ? {
+                    value: alertView.sectionBy,
+                    options: sectionByOptions,
+                    onChange: (sectionBy) =>
+                      setAlertView({ ...alertView, sectionBy }),
+                  }
+                : undefined
+            }
           />
         )}
       </div>
@@ -734,12 +837,22 @@ export function AlertTableServerSide({
 
           {/* Table section */}
           <div className="flex-1 flex flex-col min-w-0 gap-4">
-            <Card className="flex-1 flex flex-col p-0 overflow-x-auto">
+            {/* A scroll container here would break the sticky section headers of the cards view. */}
+            <Card
+              data-testid="alerts-container"
+              className={clsx(
+                "flex-1 flex flex-col p-0",
+                isCardsView ? "overflow-x-clip" : "overflow-x-auto"
+              )}
+            >
               <div className="flex-1 flex flex-col">
                 <div ref={a11yContainerRef} className="sr-only" />
 
                 {/* Make table wrapper scrollable */}
-                <div data-testid="alerts-table" className="flex-1">
+                <div
+                  data-testid="alerts-table"
+                  className={clsx("flex-1", isCardsView && "p-3")}
+                >
                   {renderTable()}
                 </div>
               </div>
@@ -770,12 +883,13 @@ export function AlertTableServerSide({
         setChangeStatusAlert={setChangeStatusAlert}
         setIsIncidentSelectorOpen={() => {
           if (selectedAlert) {
-            table
-              .getRowModel()
-              .rows.find(
-                (row) => row.original.fingerprint === selectedAlert.fingerprint
-              )
-              ?.toggleSelected();
+            // The incident modal correlates exactly the selected rows, so the
+            // selection must be only the alert opened in the sidebar. Row ids
+            // are fingerprints (getRowId), and setRowSelection resolves them
+            // in the core row model: with sections active the top-level rows
+            // are groups, so searching getRowModel().rows would miss non-first
+            // alerts of a section or select the whole group.
+            table.setRowSelection({ [selectedAlert.fingerprint]: true });
             setIsIncidentSelectorOpen(true);
           }
         }}
