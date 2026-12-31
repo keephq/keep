@@ -1,0 +1,30 @@
+---
+title: "Faraz SMS Provider"
+description: "Faraz SMS Provider allows sending SMS alert notifications via the official Faraz SMS REST API."
+---
+
+## Connecting with the Provider
+
+To configure the Faraz SMS provider in Keep, provide:
+
+- **API Key** (`api_key`): Your Faraz SMS Web Service API key (sent via the `Api-Key` header).
+- **Line Number** (`line_number`): Your sender line number configured in the Faraz SMS panel (e.g. `3000505`).
+- **API URL** (`api_url`, optional): Base API URL, defaulting to `https://api.farazsms.com`.
+
+## Workflow Action Example
+
+```yaml
+actions:
+  - name: notify-farazsms
+    provider:
+      type: farazsms
+      config: "{{ providers.farazsms }}"
+      with:
+        recipients: "+989120000000"
+        message: "Alert {{ alert.name }} is firing ({{ alert.severity }})"
+```
+
+## Useful Links
+
+- [Faraz SMS Website](https://farazsms.com)
+- [Faraz SMS API Documentation](https://docs.farazsms.com)
