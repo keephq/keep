@@ -179,8 +179,26 @@ receivers:
         else:
             alerts = event.get("alerts", [event])
 
+        # Keys that are passed to AlertDto explicitly below. Any of them left in
+        # `alert` would be passed twice (once explicitly and once via `**alert`),
+        # raising TypeError, so pop them before the constructor call.
+        explicit_dto_fields = (
+            "id",
+            "name",
+            "description",
+            "status",
+            "service",
+            "lastReceived",
+            "environment",
+            "severity",
+            "source",
+            "labels",
+            "annotations",
+            "payload",
+            "fingerprint",
+        )
         for alert in alerts:
-            raw_id = alert.get("id")
+            raw_id = alert.pop("id", None)
             if raw_id:
                 try:
                     uuid_module.UUID(str(raw_id))
@@ -199,12 +217,21 @@ receivers:
                 k.lower(): v for k, v in alert.pop("annotations", {}).items()
             }
             service = labels.get("service", annotations.get("service", None))
-            # map severity and status to keep's format
-            status = alert.pop("state", None) or alert.pop("status", None)
-            status = PrometheusProvider.STATUS_MAP.get(status, AlertStatus.FIRING)
+            # map severity and status to keep's format. Pop both keys explicitly:
+            # the `or` short-circuit used to leave `status` behind when `state`
+            # was set, which then collided with the explicit `status=` argument.
+            raw_status = alert.pop("state", None)
+            if raw_status is None:
+                raw_status = alert.pop("status", None)
+            else:
+                alert.pop("status", None)
+            status = PrometheusProvider.STATUS_MAP.get(raw_status, AlertStatus.FIRING)
             severity = PrometheusProvider.SEVERITIES_MAP.get(
                 labels.get("severity"), AlertSeverity.INFO
             )
+            fingerprint = alert.pop("fingerprint", None)
+            for field in explicit_dto_fields:
+                alert.pop(field, None)
             alert_dto = AlertDto(
                 id=alert_id,
                 name=alert_id,
@@ -220,7 +247,7 @@ receivers:
                 labels=labels,
                 annotations=annotations,  # annotations can be used either by alert.annotations.some_annotation or by alert.some_annotation
                 payload=alert,
-                fingerprint=alert.pop("fingerprint", None),
+                fingerprint=fingerprint,
                 **alert,  # rest of the fields
             )
             for label in labels:
