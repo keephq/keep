@@ -1,3 +1,5 @@
+**English** | [Bahasa Indonesia](./README.id.md)
+
 <div align="center">
     <img src="/assets/keep.png?raw=true" width="86">
 </div>
