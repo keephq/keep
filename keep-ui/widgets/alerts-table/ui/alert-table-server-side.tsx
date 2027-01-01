@@ -76,7 +76,7 @@ import { useTimeframeState } from "@/components/ui/useTimeframeState";
 import { PaginationState } from "@/features/filter/pagination";
 import { useGroupExpansion } from "@/utils/hooks/useGroupExpansion";
 import { usePresetColumnState } from "@/entities/presets/model";
-import { STATIC_PRESET_IDS, STATIC_PRESETS_NAMES } from "@/entities/presets/model/constants";
+import { isStaticPreset } from "@/entities/presets/model/constants";
 
 const AssigneeLabel = ({ email }: { email: string }) => {
   const user = useUser(email);
@@ -148,10 +148,7 @@ export function AlertTableServerSide({
   const [rowStyle] = useAlertRowStyle();
   
   // Check if this is a static preset that should never use backend
-  const isStaticPreset = 
-    !presetId ||
-    STATIC_PRESET_IDS.includes(presetId) ||
-    STATIC_PRESETS_NAMES.includes(presetName);
+  const isStatic = isStaticPreset(presetId, presetName);
 
   // Use the unified column state hook that handles both local storage and backend
   const {
@@ -172,7 +169,7 @@ export function AlertTableServerSide({
     presetName,
     presetId,
     // Only use backend for non-static presets with valid IDs
-    useBackend: !isStaticPreset && !!presetId,
+    useBackend: !isStatic && !!presetId,
   });
   
   const a11yContainerRef = useRef<HTMLDivElement | null>(null);

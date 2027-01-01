@@ -85,8 +85,10 @@ export const FormattedContent: FC<FormattedContentProps> = ({
           "prose-ul:my-4 prose-ul:list-disc prose-ul:pl-6",
           "prose-ol:my-4 prose-ol:list-decimal prose-ol:pl-6",
           "prose-li:my-1",
-          "prose-pre:bg-gray-100 dark:prose-pre:bg-gray-800 prose-pre:p-4 prose-pre:rounded-lg",
+          // Keep's dark theme inverts both colors through the page-wide filter.
+          "prose-pre:bg-gray-100 prose-pre:text-gray-900 prose-pre:p-4 prose-pre:rounded-lg",
           "prose-code:text-sm prose-code:bg-gray-100 dark:prose-code:bg-gray-800 prose-code:px-1.5 prose-code:py-0.5 prose-code:rounded",
+          "[&_pre>code]:bg-transparent [&_pre>code]:text-inherit",
           "prose-a:text-blue-600 dark:prose-a:text-blue-400 prose-a:no-underline hover:prose-a:underline",
           className
         )}

@@ -31,7 +31,7 @@ from keep.api.models.db.alert import (
     LastAlertToIncident,
 )
 from keep.api.models.db.facet import FacetType
-from keep.api.models.db.incident import IncidentStatus
+from keep.api.models.db.helpers import NULL_FOR_DELETED_AT
 from keep.api.models.facet import FacetDto, FacetOptionDto, FacetOptionsQueryDto
 from keep.api.models.query import QueryDto, SortOptionsDto
 
@@ -92,6 +92,13 @@ alert_field_configurations = [
         map_to=[
             "incident.user_generated_name",
             "incident.ai_generated_name",
+        ],
+        data_type=DataType.STRING,
+    ),
+    FieldMappingConfiguration(
+        map_from_pattern="incident.status",
+        map_to=[
+            "incident.status",
         ],
         data_type=DataType.STRING,
     ),
@@ -274,33 +281,18 @@ def __build_query_for_filtering(
         )
 
     if fetch_incidents or force_fetch:
-        # Fingerprint with active incidents subquery, i.e  in Firing status
-        firing_subq = (
-            select(LastAlert.fingerprint)
-            .join(
-                LastAlertToIncident,
-                LastAlert.fingerprint == LastAlertToIncident.fingerprint
-            )
-            .join(
-                Incident,
-                LastAlertToIncident.incident_id == Incident.id
-            )
-            .where(Incident.status == IncidentStatus.FIRING.value)
-            .distinct()
-        ).subquery()
-
         sql_query = sql_query.outerjoin(
             LastAlertToIncident,
             and_(
                 LastAlert.tenant_id == LastAlertToIncident.tenant_id,
                 LastAlert.fingerprint == LastAlertToIncident.fingerprint,
+                LastAlertToIncident.deleted_at == NULL_FOR_DELETED_AT,
             ),
         ).outerjoin(
             Incident,
             and_(
                 LastAlertToIncident.tenant_id == Incident.tenant_id,
                 LastAlertToIncident.incident_id == Incident.id,
-                LastAlert.fingerprint.in_(select(firing_subq.c.fingerprint))
             ),
         )
 

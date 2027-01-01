@@ -437,6 +437,10 @@
     {
       "source": "/providers/documentation/pingdom_provider",
       "destination": "/providers/documentation/pingdom-provider"
+    },
+    {
+      "source": "/overview/keyconcepts",
+      "destination": "/overview/glossary"
     }
   ]
 }
