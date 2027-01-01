@@ -23,6 +23,10 @@ class CreateIncidentOn(Enum):
     ALL = "all"
 
 
+class RuleProvisioningConflict(ValueError):
+    """A correlation rule name or ownership conflict prevents a write."""
+
+
 # TODOs/Pitfalls down the road which we hopefully need to address in the future:
 # 1. nested attibtues (event.foo.bar = 1)
 # 2. scale - when event arrives, we need to check if the rule is applicable to the event

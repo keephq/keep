@@ -338,3 +338,23 @@ def test_oidc_missing_env_raises(db_session, client, test_app, monkeypatch):
     with pytest.raises(Exception, match="KEEP_OIDC_ISSUER"):
         _get_verifier()
     module._jwks_clients.clear()
+
+
+@pytest.mark.parametrize("test_app", [OIDC_ENV], indirect=True)
+def test_oidc_get_roles_lists_predefined_roles(
+    db_session, client, test_app, monkeypatch
+):
+    """GET /auth/roles lists the predefined roles used for API keys"""
+    private_pem, public_pem = generate_test_keys()
+    _patch_jwks_client(monkeypatch, public_pem)
+
+    token = _make_token(private_pem, groups=["keep-admins"])
+    response = client.get("/auth/roles", headers={"Authorization": f"Bearer {token}"})
+
+    assert response.status_code == 200
+    assert {role["name"] for role in response.json()} >= {
+        "admin",
+        "noc",
+        "webhook",
+        "workflowrunner",
+    }

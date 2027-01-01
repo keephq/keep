@@ -4,9 +4,27 @@ import { KeepApiError, KeepApiReadOnlyError } from "./KeepApiError";
 import { getApiUrlFromConfig } from "@/shared/lib/getApiUrlFromConfig";
 import { getApiURL } from "@/utils/apiUrl";
 import * as Sentry from "@sentry/nextjs";
-import { signOut as signOutClient } from "next-auth/react";
+import { getSession, signOut as signOutClient } from "next-auth/react";
 import { GuestSession } from "@/types/auth";
 import { AuthType } from "@/utils/authenticationType";
+
+const REFRESHABLE_AUTH_TYPES = new Set<InternalConfig["AUTH_TYPE"]>([
+  AuthType.KEYCLOAK,
+  AuthType.OKTA,
+  AuthType.ONELOGIN,
+  AuthType.OIDC,
+]);
+
+let sessionRefreshPromise: Promise<Session | null> | null = null;
+
+function refreshSession(): Promise<Session | null> {
+  if (!sessionRefreshPromise) {
+    sessionRefreshPromise = getSession().finally(() => {
+      sessionRefreshPromise = null;
+    });
+  }
+  return sessionRefreshPromise;
+}
 
 const READ_ONLY_ALLOWED_METHODS = ["GET", "OPTIONS"];
 const READ_ONLY_ALWAYS_ALLOWED_URLS = [
@@ -39,16 +57,16 @@ export class ApiClient {
     return !!this.session && !!this.config;
   }
 
-  getHeaders() {
-    if (!this.session || !this.session.accessToken) {
+  getHeaders(session = this.session) {
+    if (!session || !session.accessToken) {
       throw new Error("No valid session or access token found");
     }
     // Guest session
-    if (this.session.accessToken === "unauthenticated") {
+    if (session.accessToken === "unauthenticated") {
       return this.additionalHeaders;
     }
     return {
-      Authorization: `Bearer ${this.session.accessToken}`,
+      Authorization: `Bearer ${session.accessToken}`,
       "ngrok-skip-browser-warning": true,
       ...this.additionalHeaders,
     };
@@ -162,13 +180,41 @@ export class ApiClient {
       : getApiUrlFromConfig(this.config);
     const fullUrl = apiUrl + url;
 
-    const response = await fetch(fullUrl, {
-      ...requestInit,
-      headers: {
-        ...(this.getHeaders() as HeadersInit),
-        ...requestInit.headers,
-      },
-    });
+    const executeRequest = (session = this.session) =>
+      fetch(fullUrl, {
+        ...requestInit,
+        headers: {
+          ...(this.getHeaders(session) as HeadersInit),
+          ...requestInit.headers,
+        },
+      });
+
+    let response = await executeRequest();
+    const canRefresh =
+      response.status === 401 &&
+      !this.isServer &&
+      REFRESHABLE_AUTH_TYPES.has(this.config.AUTH_TYPE) &&
+      !(
+        typeof ReadableStream !== "undefined" &&
+        requestInit.body instanceof ReadableStream
+      );
+
+    if (canRefresh) {
+      let refreshedSession: Session | null;
+      try {
+        refreshedSession = await refreshSession();
+      } catch {
+        return this.handleResponse(response, url);
+      }
+
+      if (
+        refreshedSession?.accessToken &&
+        refreshedSession.accessToken !== this.session?.accessToken
+      ) {
+        response = await executeRequest(refreshedSession);
+      }
+    }
+
     return this.handleResponse(response, url);
   }
 

@@ -1,6 +1,8 @@
 import { FacetDto } from "@/features/filter";
 import { AlertTableServerSide } from "@/widgets/alerts-table/ui/alert-table-server-side";
 import { useAlertTableCols } from "@/widgets/alerts-table/lib/alert-table-utils";
+import { usePresetColumnState } from "@/entities/presets/model";
+import { isStaticPreset } from "@/entities/presets/model/constants";
 import {
   AlertDto,
   AlertKnownKeys,
@@ -66,6 +68,19 @@ export default function AlertTableTabPanelServerSide({
     ),
   ];
 
+  // Column settings for the preset: local storage for static presets (Feed,
+  // Deleted, ...), the server-side column configuration for user-created
+  // groups. The table widget below calls the same hook; both calls share the
+  // SWR key /preset/{id}/column-config, so a PUT from the header menu
+  // re-renders the cells here as well.
+  const isStatic = isStaticPreset(preset.id, preset.name);
+  const { columnTimeFormats, columnListFormats, columnRenameMapping } =
+    usePresetColumnState({
+      presetName: preset.name,
+      presetId: preset.id,
+      useBackend: !isStatic && !!preset.id,
+    });
+
   const alertTableColumns = useAlertTableCols({
     additionalColsToGenerate: additionalColsToGenerate,
     isCheckboxDisplayed:
@@ -78,6 +93,9 @@ export default function AlertTableTabPanelServerSide({
     setChangeStatusAlert: setChangeStatusAlert,
     presetName: preset.name,
     presetNoisy: preset.is_noisy,
+    columnTimeFormats,
+    columnListFormats,
+    columnRenameMapping,
   });
 
   const presetTabs = getTabsFromPreset(preset);

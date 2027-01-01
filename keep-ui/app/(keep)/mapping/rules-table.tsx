@@ -22,7 +22,7 @@ import { MdRemoveCircle, MdModeEdit, MdPlayArrow } from "react-icons/md";
 import { useMappings } from "utils/hooks/useMappingRules";
 import { toast } from "react-toastify";
 import { useApi } from "@/shared/lib/hooks/useApi";
-import { showErrorToast } from "@/shared/ui";
+import { showErrorToast, Tooltip } from "@/shared/ui";
 import { FaFileCsv, FaFileCode, FaNetworkWired } from "react-icons/fa";
 import { Fragment, useState } from "react";
 import { useRouter } from "next/navigation";
@@ -131,38 +131,41 @@ export default function RulesTable({ mappings, editCallback }: Props) {
       header: "",
       cell: (context) => (
         <div className="space-x-1 flex flex-row items-center justify-end opacity-0 group-hover:opacity-100 bg-slate-100 border-l">
-          <Button
-            color="orange"
-            size="xs"
-            icon={MdPlayArrow}
-            tooltip="Run"
-            onClick={(event) => {
-              event.stopPropagation();
-              setRunModalRule(context.row.original.id!);
-            }}
-          />
-          <Button
-            color="orange"
-            size="xs"
-            variant="secondary"
-            icon={MdModeEdit}
-            tooltip="Edit"
-            onClick={(event) => {
-              event.stopPropagation();
-              editCallback(context.row.original!);
-            }}
-          />
-          <Button
-            color="red"
-            size="xs"
-            variant="secondary"
-            icon={TrashIcon}
-            tooltip="Delete"
-            onClick={(event) => {
-              event.stopPropagation();
-              deleteRule(context.row.original.id!);
-            }}
-          />
+          <Tooltip asChild content="Run" className="z-20" showArrow={false}>
+            <Button
+              color="orange"
+              size="xs"
+              icon={MdPlayArrow}
+              onClick={(event) => {
+                event.stopPropagation();
+                setRunModalRule(context.row.original.id!);
+              }}
+            />
+          </Tooltip>
+          <Tooltip asChild content="Edit" className="z-20" showArrow={false}>
+            <Button
+              color="orange"
+              size="xs"
+              variant="secondary"
+              icon={MdModeEdit}
+              onClick={(event) => {
+                event.stopPropagation();
+                editCallback(context.row.original!);
+              }}
+            />
+          </Tooltip>
+          <Tooltip asChild content="Delete" className="z-20" showArrow={false}>
+            <Button
+              color="red"
+              size="xs"
+              variant="secondary"
+              icon={TrashIcon}
+              onClick={(event) => {
+                event.stopPropagation();
+                deleteRule(context.row.original.id!);
+              }}
+            />
+          </Tooltip>
         </div>
       ),
       meta: {

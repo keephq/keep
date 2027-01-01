@@ -21,11 +21,13 @@ import { useMatchingAlerts } from "./useMatchingAlerts";
 type CorrelationSidebarBodyProps = {
   toggle: VoidFunction;
   defaultValue: CorrelationFormType;
+  readOnly?: boolean;
 };
 
 export const CorrelationSidebarBody = ({
   toggle,
   defaultValue,
+  readOnly = false,
 }: CorrelationSidebarBodyProps) => {
   const api = useApi();
   const { data: config } = useConfig();
@@ -64,6 +66,8 @@ export const CorrelationSidebarBody = ({
   const onCorrelationFormSubmit: SubmitHandler<CorrelationFormType> = async (
     correlationFormData
   ) => {
+    if (readOnly) return;
+
     const {
       name,
       query,
@@ -164,7 +168,10 @@ export const CorrelationSidebarBody = ({
           className="flex flex-col flex-1 min-h-0"
           onSubmit={methods.handleSubmit(onCorrelationFormSubmit)}
         >
-          <div className="flex-1 min-h-0 overflow-y-auto">
+          <fieldset
+            disabled={readOnly}
+            className="flex-1 min-h-0 overflow-y-auto"
+          >
             <div className="mb-10">
               <CorrelationForm
                 alertsFound={alertsFound}
@@ -172,7 +179,7 @@ export const CorrelationSidebarBody = ({
               />
             </div>
             <CorrelationGroups />
-          </div>
+          </fieldset>
           <div className="flex flex-col border-t-2">
             {totalAlertsFound > 0 && (
               <AlertsFoundBadge
@@ -182,12 +189,14 @@ export const CorrelationSidebarBody = ({
                 role={"correlationRuleConditions"}
               />
             )}
-            <div className="flex justify-end w-full pt-4">
-              <CorrelationSubmission
-                toggle={toggle}
-                timeframeInSeconds={timeframeInSeconds}
-              />
-            </div>
+            {!readOnly && (
+              <div className="flex justify-end w-full pt-4">
+                <CorrelationSubmission
+                  toggle={toggle}
+                  timeframeInSeconds={timeframeInSeconds}
+                />
+              </div>
+            )}
           </div>
         </form>
       </FormProvider>

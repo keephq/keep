@@ -1,11 +1,13 @@
 import { ApiClient } from "../ApiClient";
-import { signOut as signOutClient } from "next-auth/react";
+import { getSession, signOut as signOutClient } from "next-auth/react";
 import { AuthType } from "@/utils/authenticationType";
 import { Session } from "next-auth";
 import { InternalConfig } from "@/types/internal-config";
+import { ReadableStream as NodeReadableStream } from "stream/web";
 
 // Mock dependencies
 jest.mock("next-auth/react", () => ({
+  getSession: jest.fn(),
   signOut: jest.fn(),
 }));
 
@@ -48,6 +50,7 @@ describe("ApiClient", () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    (getSession as jest.Mock).mockReset();
     global.fetch = jest.fn();
     locationHref = "";
 
@@ -171,6 +174,216 @@ describe("ApiClient", () => {
 
       expect(result).toEqual(responseData);
       expect(signOutClient).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("request with 401 status", () => {
+    const unauthorizedResponse = () =>
+      createMockResponse(
+        { message: "Unauthorized", detail: "Token expired" },
+        401
+      );
+
+    it("should share one session refresh between concurrent requests and retry with the fresh token", async () => {
+      const firstClient = new ApiClient(
+        mockSession,
+        createConfig(AuthType.OIDC)
+      );
+      const secondClient = new ApiClient(
+        mockSession,
+        createConfig(AuthType.OIDC)
+      );
+      const postBody = { name: "updated" };
+      const fetchMock = global.fetch as jest.Mock;
+      fetchMock
+        .mockResolvedValueOnce(unauthorizedResponse())
+        .mockResolvedValueOnce(unauthorizedResponse())
+        .mockResolvedValueOnce(createMockResponse({ id: "get-result" }, 200))
+        .mockResolvedValueOnce(createMockResponse({ id: "post-result" }, 200));
+
+      let resolveSession!: (session: Session | null) => void;
+      const pendingSession = new Promise<Session | null>((resolve) => {
+        resolveSession = resolve;
+      });
+      (getSession as jest.Mock).mockReturnValue(pendingSession);
+
+      const requests = Promise.all([
+        firstClient.get("/first"),
+        secondClient.post("/second", postBody),
+      ]);
+      requests.catch(() => undefined);
+      await Promise.resolve();
+
+      expect(getSession).toHaveBeenCalledTimes(1);
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+
+      resolveSession({ ...mockSession, accessToken: "fresh-token" });
+
+      await expect(requests).resolves.toEqual([
+        { id: "get-result" },
+        { id: "post-result" },
+      ]);
+      expect(getSession).toHaveBeenCalledTimes(1);
+      expect(fetchMock).toHaveBeenCalledTimes(4);
+      expect(fetchMock.mock.calls[2][1].headers).toMatchObject({
+        Authorization: "Bearer fresh-token",
+      });
+      expect(fetchMock.mock.calls[3][1]).toMatchObject({
+        body: JSON.stringify(postBody),
+        headers: {
+          Authorization: "Bearer fresh-token",
+          "Content-Type": "application/json",
+          "ngrok-skip-browser-warning": true,
+        },
+      });
+      expect(signOutClient).not.toHaveBeenCalled();
+    });
+
+    it("should retry only once when the refreshed request returns 401", async () => {
+      const client = new ApiClient(mockSession, createConfig(AuthType.OIDC));
+      const fetchMock = global.fetch as jest.Mock;
+      fetchMock
+        .mockResolvedValueOnce(unauthorizedResponse())
+        .mockResolvedValueOnce(unauthorizedResponse());
+      (getSession as jest.Mock).mockResolvedValue({
+        ...mockSession,
+        accessToken: "fresh-token",
+      });
+
+      await expect(client.get("/test-url")).rejects.toThrow("Unauthorized");
+
+      expect(getSession).toHaveBeenCalledTimes(1);
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(signOutClient).toHaveBeenCalledTimes(1);
+    });
+
+    it("should process the original 401 when session refresh returns null", async () => {
+      const client = new ApiClient(mockSession, createConfig(AuthType.OIDC));
+      const fetchMock = global.fetch as jest.Mock;
+      fetchMock.mockResolvedValueOnce(unauthorizedResponse());
+      (getSession as jest.Mock).mockResolvedValue(null);
+
+      await expect(client.get("/test-url")).rejects.toThrow("Unauthorized");
+
+      expect(getSession).toHaveBeenCalledTimes(1);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(signOutClient).toHaveBeenCalledTimes(1);
+    });
+
+    it("should process the original 401 when session refresh rejects", async () => {
+      const client = new ApiClient(mockSession, createConfig(AuthType.OIDC));
+      const fetchMock = global.fetch as jest.Mock;
+      fetchMock.mockResolvedValueOnce(unauthorizedResponse());
+      (getSession as jest.Mock).mockRejectedValue(new Error("Refresh failed"));
+
+      await expect(client.get("/test-url")).rejects.toThrow("Unauthorized");
+
+      expect(getSession).toHaveBeenCalledTimes(1);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(signOutClient).toHaveBeenCalledTimes(1);
+    });
+
+    it("should process the original 401 when the access token is unchanged", async () => {
+      const client = new ApiClient(mockSession, createConfig(AuthType.OIDC));
+      const fetchMock = global.fetch as jest.Mock;
+      fetchMock.mockResolvedValueOnce(unauthorizedResponse());
+      (getSession as jest.Mock).mockResolvedValue(mockSession);
+
+      await expect(client.get("/test-url")).rejects.toThrow("Unauthorized");
+
+      expect(getSession).toHaveBeenCalledTimes(1);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(signOutClient).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([AuthType.DB, AuthType.AUTH0, AuthType.NOAUTH])(
+      "should preserve signout without refreshing for %s auth",
+      async (authType) => {
+        const client = new ApiClient(mockSession, createConfig(authType));
+        const fetchMock = global.fetch as jest.Mock;
+        fetchMock.mockResolvedValueOnce(unauthorizedResponse());
+
+        await expect(client.get("/test-url")).rejects.toThrow("Unauthorized");
+
+        expect(getSession).not.toHaveBeenCalled();
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+        expect(signOutClient).toHaveBeenCalledTimes(1);
+      }
+    );
+
+    it("should preserve the OAuth2Proxy redirect without refreshing", async () => {
+      const client = new ApiClient(
+        mockSession,
+        createConfig(AuthType.OAUTH2PROXY)
+      );
+      const fetchMock = global.fetch as jest.Mock;
+      fetchMock.mockResolvedValueOnce(unauthorizedResponse());
+
+      await expect(client.get("/test-url")).rejects.toThrow("Unauthorized");
+
+      expect(getSession).not.toHaveBeenCalled();
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(locationHref).toBe("/oauth2/sign_out");
+      expect(signOutClient).not.toHaveBeenCalled();
+    });
+
+    it("should process a server-side 401 without refreshing or signing out", async () => {
+      const originalWindow = global.window;
+      const originalApiUrl = process.env.API_URL;
+      process.env.API_URL = "http://keep-api";
+      // @ts-ignore
+      delete global.window;
+      const client = new ApiClient(mockSession, createConfig(AuthType.OIDC));
+      global.window = originalWindow;
+      const fetchMock = global.fetch as jest.Mock;
+      fetchMock.mockResolvedValueOnce(unauthorizedResponse());
+
+      try {
+        await expect(client.get("/test-url")).rejects.toThrow("Unauthorized");
+      } finally {
+        process.env.API_URL = originalApiUrl;
+      }
+
+      expect(getSession).not.toHaveBeenCalled();
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(signOutClient).not.toHaveBeenCalled();
+    });
+
+    it("should not refresh or replay a request with a ReadableStream body", async () => {
+      const originalReadableStream = Object.getOwnPropertyDescriptor(
+        global,
+        "ReadableStream"
+      );
+      Object.defineProperty(global, "ReadableStream", {
+        value: NodeReadableStream,
+        configurable: true,
+      });
+      const client = new ApiClient(mockSession, createConfig(AuthType.OIDC));
+      const fetchMock = global.fetch as jest.Mock;
+      const body = new ReadableStream();
+      fetchMock.mockResolvedValueOnce(unauthorizedResponse());
+
+      try {
+        await expect(
+          client.post("/test-url", undefined, { body })
+        ).rejects.toThrow("Unauthorized");
+      } finally {
+        if (originalReadableStream) {
+          Object.defineProperty(
+            global,
+            "ReadableStream",
+            originalReadableStream
+          );
+        } else {
+          // @ts-ignore
+          delete global.ReadableStream;
+        }
+      }
+
+      expect(getSession).not.toHaveBeenCalled();
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(fetchMock.mock.calls[0][1].body).toBe(body);
+      expect(signOutClient).toHaveBeenCalledTimes(1);
     });
   });
 });

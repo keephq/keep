@@ -96,10 +96,14 @@ export const CorrelationSidebar = ({
       className="fixed right-0 inset-y-0 min-w-12 bg-white p-6 overflow-auto flex flex-col"
     >
       <div className="flex flex-col h-full max-h-full overflow-hidden">
-        <CorrelationSidebarHeader toggle={toggle} />
+        <CorrelationSidebarHeader
+          toggle={toggle}
+          readOnly={selectedRule?.is_provisioned}
+        />
         <CorrelationSidebarBody
           toggle={toggle}
           defaultValue={correlationFormFromRule}
+          readOnly={selectedRule?.is_provisioned}
         />
       </div>
     </Drawer>

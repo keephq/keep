@@ -10,7 +10,7 @@ import logging
 import random
 import uuid
 from collections import defaultdict
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from datetime import datetime, timedelta, timezone
 from functools import wraps
 from typing import Any, Callable, Dict, Iterator, List, Tuple, Type, Union, Optional
@@ -2228,6 +2228,96 @@ def get_previous_execution_id(tenant_id, workflow_id, workflow_execution_id):
             return None
 
 
+def _lock_correlation_rules(session: Session, tenant_id: str) -> None:
+    """Serialize rule writes at the start of the caller's transaction."""
+    dialect = session.get_bind().dialect.name
+    if dialect == "sqlite":
+        session.connection().exec_driver_sql("BEGIN IMMEDIATE")
+    # Lock the tenant even before it has rules. PostgreSQL's NO KEY UPDATE
+    # allows other transactions to check foreign keys against the tenant.
+    query = (
+        select(Tenant.id)
+        .where(Tenant.id == tenant_id)
+        .with_for_update(key_share=dialect == "postgresql")
+        .with_hint(Tenant, "WITH (UPDLOCK, HOLDLOCK)", dialect_name="mssql")
+    )
+    session.exec(query).first()
+
+
+@contextmanager
+def correlation_rule_session(tenant_id: str) -> Iterator[Session]:
+    """Open a session and serialize correlation rule writes for this tenant."""
+    if engine.dialect.name != "mysql":
+        with Session(engine) as session:
+            _lock_correlation_rules(session, tenant_id)
+            yield session
+        return
+
+    # MySQL's tenant row lock would also block foreign-key checks. A named lock
+    # stays on this connection across commits, so keep it checked out until release.
+    with engine.connect() as connection:
+        tenant_query = select(Tenant.id).where(Tenant.id == tenant_id).scalar_subquery()
+        database, stored_tenant_id = connection.execute(
+            select(func.database(), tenant_query)
+        ).one()
+        lock_name = hashlib.sha256(
+            f"{database}:keep:correlation:{stored_tenant_id or tenant_id}".encode()
+        ).hexdigest()
+        try:
+            acquired = connection.scalar(select(func.get_lock(lock_name, 10)))
+            # Start rule reads with a fresh snapshot after acquiring the lock.
+            connection.rollback()
+        except BaseException:
+            connection.invalidate()
+            raise
+        if acquired != 1:
+            raise RuntimeError("Could not acquire the MySQL correlation rule lock")
+
+        try:
+            with Session(connection) as session:
+                yield session
+        finally:
+            if not connection.invalidated:
+                try:
+                    released = connection.scalar(select(func.release_lock(lock_name)))
+                except BaseException as exc:
+                    connection.invalidate(exc)
+                    if not isinstance(exc, Exception):
+                        raise
+                    # Preserve the write outcome after discarding the connection.
+                    logger.exception("Failed to release MySQL correlation rule lock")
+                else:
+                    if released != 1:
+                        connection.invalidate()
+                        logger.error(
+                            "MySQL correlation rule lock release returned %r", released
+                        )
+
+
+CORRELATION_RULE_OWNERSHIP = "correlation_rule_ownership"
+
+
+def correlation_rule_ownership(configuration: dict | None) -> dict[str, str]:
+    return (configuration or {}).get(CORRELATION_RULE_OWNERSHIP, {})
+
+
+def _get_correlation_rule_ownership(session: Session, tenant_id: str) -> dict[str, str]:
+    configuration = session.exec(
+        select(Tenant.configuration).where(Tenant.id == tenant_id)
+    ).first()
+    return correlation_rule_ownership(configuration)
+
+
+def get_managed_correlation_rule_ids(tenant_id: str) -> set[str]:
+    with Session(engine) as session:
+        return set(_get_correlation_rule_ownership(session, tenant_id).values())
+
+
+def _check_managed_rule_name(ownership: dict[str, str], name: str) -> None:
+    if name.casefold() in ownership:
+        raise RuleProvisioningConflict(f"Correlation rule {name!r} is managed by Git")
+
+
 def create_rule(
     tenant_id,
     name,
@@ -2247,9 +2337,19 @@ def create_rule(
     multi_level_property_name=None,
     threshold=1,
     assignee=None,
+    *,
+    is_provisioned: bool = False,
+    session: Optional[Session] = None,
 ):
-    grouping_criteria = grouping_criteria or []
-    with Session(engine) as session:
+    """Create a rule. Callers supplying a session acquire the rule lock and commit."""
+    rule_context = (
+        correlation_rule_session(tenant_id) if session is None else nullcontext(session)
+    )
+    with rule_context as rule_session:
+        if not is_provisioned:
+            _check_managed_rule_name(
+                _get_correlation_rule_ownership(rule_session, tenant_id), name
+            )
         rule = Rule(
             tenant_id=tenant_id,
             name=name,
@@ -2259,7 +2359,7 @@ def create_rule(
             definition_cel=definition_cel,
             created_by=created_by,
             creation_time=datetime.utcnow(),
-            grouping_criteria=grouping_criteria,
+            grouping_criteria=grouping_criteria or [],
             group_description=group_description,
             require_approve=require_approve,
             resolve_on=resolve_on,
@@ -2271,9 +2371,10 @@ def create_rule(
             threshold=threshold,
             assignee=assignee,
         )
-        session.add(rule)
-        session.commit()
-        session.refresh(rule)
+        rule_session.add(rule)
+        if session is None:
+            rule_session.commit()
+            rule_session.refresh(rule)
         return rule
 
 
@@ -2301,12 +2402,18 @@ def update_rule(
     if not rule_uuid:
         return False
 
-    with Session(engine) as session:
+    with correlation_rule_session(tenant_id) as session:
         rule = session.exec(
             select(Rule).where(Rule.tenant_id == tenant_id).where(Rule.id == rule_uuid)
         ).first()
 
         if rule:
+            ownership = _get_correlation_rule_ownership(session, tenant_id)
+            if str(rule.id) in ownership.values():
+                raise RuleProvisioningConflict(
+                    "Provisioned correlation rule cannot be updated"
+                )
+            _check_managed_rule_name(ownership, name)
             rule.name = name
             rule.timeframe = timeframe
             rule.timeunit = timeunit
@@ -2337,7 +2444,7 @@ def get_rules(tenant_id, ids=None) -> list[Rule]:
         query = (
             select(Rule)
             .where(Rule.tenant_id == tenant_id)
-            .where(Rule.is_deleted.is_(False))
+            .where(Rule.is_deleted == expression.false())
         )
 
         # Apply additional filters if ids are provided
@@ -2365,16 +2472,21 @@ def create_alert(tenant_id, provider_type, provider_id, event, fingerprint):
 
 
 def delete_rule(tenant_id, rule_id):
-    with Session(engine) as session:
-        rule_uuid = __convert_to_uuid(rule_id)
-        if not rule_uuid:
-            return False
+    rule_uuid = __convert_to_uuid(rule_id)
+    if not rule_uuid:
+        return False
 
+    with correlation_rule_session(tenant_id) as session:
         rule = session.exec(
             select(Rule).where(Rule.tenant_id == tenant_id).where(Rule.id == rule_uuid)
         ).first()
 
         if rule and not rule.is_deleted:
+            ownership = _get_correlation_rule_ownership(session, tenant_id)
+            if str(rule.id) in ownership.values():
+                raise RuleProvisioningConflict(
+                    "Provisioned correlation rule cannot be deleted"
+                )
             rule.is_deleted = True
             session.commit()
             return True
